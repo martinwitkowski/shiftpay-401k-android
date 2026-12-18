@@ -31,7 +31,11 @@ object CsvBackupCodec {
         "Local Tax",
         "Est Net Pay",
         "Custom Rate Override",
-        "Notes"
+        "Notes",
+        "NY State Tax",
+        "FICA & NY Statutory",
+        "Union Dues",
+        "Other Deductions"
     )
 
     fun exportToCsv(entries: List<TimeEntry>, settings: PaySettings): String {
@@ -49,13 +53,20 @@ object CsvBackupCodec {
         var sumTrad401k = 0.0
         var sumRoth401k = 0.0
         var sumFedTax = 0.0
+        var sumStateTax = 0.0
         var sumLocalTax = 0.0
+        var sumStatutory = 0.0
+        var sumUnion = 0.0
+        var sumOther = 0.0
         var sumNet = 0.0
 
         for (entry in sorted) {
             val dayBreakdown = PayCalculator.calculateEntryBreakdown(entry, settings)
             val daySummary = PayCalculator.calculatePeriodSummary(listOf(entry), settings)
             val hasCustomRate = entry.customRegularRate != null || entry.customOvertimeRate != null
+            val statutory = daySummary.socialSecurityAmount + daySummary.medicareAmount +
+                daySummary.nyPflAmount + daySummary.nySdiAmount
+            val other = daySummary.preTaxCustomDeductionsAmount + daySummary.postTaxCustomDeductionsAmount
 
             sumStraightHrs += entry.straightHours.coerceAtLeast(0.0)
             sumOtHrs += entry.overtimeHours.coerceAtLeast(0.0)
@@ -65,7 +76,11 @@ object CsvBackupCodec {
             sumTrad401k += daySummary.traditional401kAmount
             sumRoth401k += daySummary.roth401kAmount
             sumFedTax += daySummary.federalTaxAmount
+            sumStateTax += daySummary.stateTaxAmount
             sumLocalTax += daySummary.localTaxAmount
+            sumStatutory += statutory
+            sumUnion += daySummary.unionDuesAmount
+            sumOther += other
             sumNet += daySummary.netPay
 
             val row = listOf(
@@ -83,7 +98,11 @@ object CsvBackupCodec {
                 fmt2(daySummary.localTaxAmount),
                 fmt2(daySummary.netPay),
                 if (hasCustomRate) "YES" else "NO",
-                escapeCsv(entry.notes)
+                escapeCsv(entry.notes),
+                fmt2(daySummary.stateTaxAmount),
+                fmt2(statutory),
+                fmt2(daySummary.unionDuesAmount),
+                fmt2(other)
             )
             sb.appendLine(row.joinToString(","))
         }
@@ -104,7 +123,11 @@ object CsvBackupCodec {
                 fmt2(sumLocalTax),
                 fmt2(sumNet),
                 "",
-                escapeCsv("${sorted.size} shifts")
+                escapeCsv("${sorted.size} shifts"),
+                fmt2(sumStateTax),
+                fmt2(sumStatutory),
+                fmt2(sumUnion),
+                fmt2(sumOther)
             )
             sb.appendLine(totalRow.joinToString(","))
         }

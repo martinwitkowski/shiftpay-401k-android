@@ -1,8 +1,16 @@
 package com.shiftpay.timetracker.domain
 
 import com.shiftpay.timetracker.model.Contribution401kType
+import com.shiftpay.timetracker.model.NyLocalTaxType
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+data class DetectedOtherDeduction(
+    val name: String,
+    val amount: Double,
+    val percentOfGross: Double? = null,
+    val isPreTax: Boolean = false
+)
 
 data class ParsedPaystubResult(
     val rawText: String,
@@ -11,45 +19,102 @@ data class ParsedPaystubResult(
     val regularHourlyRate: Double? = null,
     val overtimeHourlyRate: Double? = null,
     val federalTaxAmount: Double? = null,
+    val stateTaxAmount: Double? = null,
     val localTaxAmount: Double? = null,
+    val socialSecurityAmount: Double? = null,
+    val medicareAmount: Double? = null,
+    val nyPflAmount: Double? = null,
+    val nySdiAmount: Double? = null,
+    val unionDuesAmount: Double? = null,
     val traditional401kAmount: Double? = null,
     val roth401kAmount: Double? = null,
+    val otherDeductions: List<DetectedOtherDeduction> = emptyList(),
+    val unaccountedDeductionAmount: Double? = null,
+    val unaccountedDeductionPercent: Double? = null,
     val federalTaxPercent: Double? = null,
+    val stateTaxPercent: Double? = null,
     val localTaxPercent: Double? = null,
+    val unionDuesPercent: Double? = null,
     val traditional401kPercent: Double? = null,
     val roth401kPercent: Double? = null,
     val detected401kType: Contribution401kType? = null,
+    val detectedNyLocalType: NyLocalTaxType? = null,
+    val detectedFica: Boolean = false,
+    val detectedNyStatutory: Boolean = false,
     val matchedLines: List<String> = emptyList()
 ) {
     val hasAnyDeductions: Boolean
         get() = federalTaxAmount != null ||
+            stateTaxAmount != null ||
             localTaxAmount != null ||
+            socialSecurityAmount != null ||
+            medicareAmount != null ||
+            nyPflAmount != null ||
+            nySdiAmount != null ||
+            unionDuesAmount != null ||
             traditional401kAmount != null ||
-            roth401kAmount != null
+            roth401kAmount != null ||
+            otherDeductions.isNotEmpty() ||
+            (unaccountedDeductionAmount != null && unaccountedDeductionAmount > 1.0)
 
     /**
-     * Recalculates deduction percentages if the user edits or supplies Gross Pay
-     * in the scan review screen.
+     * Recalculates all deduction percentages and net-pay reconciliation
+     * when Gross Pay is edited or supplied in the scan review screen.
      */
     fun withGrossPay(newGrossPay: Double?): ParsedPaystubResult {
         if (newGrossPay == null || newGrossPay <= 0.0) {
             return copy(
                 grossPay = newGrossPay,
                 federalTaxPercent = null,
+                stateTaxPercent = null,
                 localTaxPercent = null,
+                unionDuesPercent = null,
                 traditional401kPercent = null,
-                roth401kPercent = null
+                roth401kPercent = null,
+                otherDeductions = otherDeductions.map { it.copy(percentOfGross = null) },
+                unaccountedDeductionAmount = null,
+                unaccountedDeductionPercent = null
             )
         }
+
         val tradAmt = traditional401kAmount ?: 0.0
-        val federalTaxable = (newGrossPay - tradAmt).coerceAtLeast(1.0)
+        val preTaxOther = otherDeductions.filter { it.isPreTax }.sumOf { it.amount }
+        val incomeTaxable = (newGrossPay - tradAmt - preTaxOther).coerceAtLeast(1.0)
+
+        val updatedOthers = otherDeductions.map {
+            it.copy(percentOfGross = round2((it.amount / newGrossPay) * 100.0))
+        }
+
+        val totalDetected = listOfNotNull(
+            federalTaxAmount,
+            stateTaxAmount,
+            localTaxAmount,
+            socialSecurityAmount,
+            medicareAmount,
+            nyPflAmount,
+            nySdiAmount,
+            unionDuesAmount,
+            traditional401kAmount,
+            roth401kAmount
+        ).sum() + updatedOthers.sumOf { it.amount }
+
+        val gap = if (netPay != null && netPay > 0.0 && newGrossPay > netPay) {
+            val expectedTotalDeductions = newGrossPay - netPay
+            val diff = expectedTotalDeductions - totalDetected
+            if (diff > 1.50) round2(diff) else null
+        } else null
 
         return copy(
             grossPay = newGrossPay,
             traditional401kPercent = traditional401kAmount?.let { round2((it / newGrossPay) * 100.0) },
             roth401kPercent = roth401kAmount?.let { round2((it / newGrossPay) * 100.0) },
-            federalTaxPercent = federalTaxAmount?.let { round2((it / federalTaxable) * 100.0) },
-            localTaxPercent = localTaxAmount?.let { round2((it / newGrossPay) * 100.0) }
+            federalTaxPercent = federalTaxAmount?.let { round2((it / incomeTaxable) * 100.0) },
+            stateTaxPercent = stateTaxAmount?.let { round2((it / incomeTaxable) * 100.0) },
+            localTaxPercent = localTaxAmount?.let { round2((it / newGrossPay) * 100.0) },
+            unionDuesPercent = unionDuesAmount?.let { round2((it / newGrossPay) * 100.0) },
+            otherDeductions = updatedOthers,
+            unaccountedDeductionAmount = gap,
+            unaccountedDeductionPercent = gap?.let { round2((it / newGrossPay) * 100.0) }
         )
     }
 
@@ -74,9 +139,17 @@ object PaystubParser {
         var regularRate: Double? = null
         var overtimeRate: Double? = null
         var federalTax: Double? = null
+        var stateTax: Double? = null
         var localTax: Double? = null
+        var socialSecurity: Double? = null
+        var medicare: Double? = null
+        var nyPfl: Double? = null
+        var nySdi: Double? = null
+        var unionDues: Double? = null
         var traditional401k: Double? = null
         var roth401k: Double? = null
+        var detectedNyLocalType: NyLocalTaxType? = null
+        val otherDeductions = mutableListOf<DetectedOtherDeduction>()
         val matchedLines = mutableListOf<String>()
 
         for (i in lines.indices) {
@@ -86,7 +159,7 @@ object PaystubParser {
 
             // 1. Gross Pay
             if (grossPay == null && isGrossPayLine(lower)) {
-                val amount = extractCurrentAmount(line, nextLine, preferLargerIfTwo = false)
+                val amount = extractCurrentAmount(line, nextLine)
                 if (amount != null && amount > 0.0) {
                     grossPay = amount
                     matchedLines.add("Gross Pay: ${formatLineMatch(line, amount)}")
@@ -96,7 +169,7 @@ object PaystubParser {
 
             // 2. Net Pay
             if (netPay == null && isNetPayLine(lower)) {
-                val amount = extractCurrentAmount(line, nextLine, preferLargerIfTwo = false)
+                val amount = extractCurrentAmount(line, nextLine)
                 if (amount != null && amount > 0.0) {
                     netPay = amount
                     matchedLines.add("Net Pay: ${formatLineMatch(line, amount)}")
@@ -120,9 +193,9 @@ object PaystubParser {
                 }
             }
 
-            // 4. Roth 401(k) — check before Traditional 401(k) so "Roth 401k" isn't classified as Traditional
+            // 4. Roth 401(k) (before Traditional 401k)
             if (roth401k == null && isRoth401kLine(lower)) {
-                val amount = extractCurrentAmount(line, nextLine, preferLargerIfTwo = false)
+                val amount = extractCurrentAmount(line, nextLine)
                 if (amount != null && amount > 0.0) {
                     roth401k = amount
                     matchedLines.add("Roth 401(k): ${formatLineMatch(line, amount)}")
@@ -132,7 +205,7 @@ object PaystubParser {
 
             // 5. Traditional 401(k)
             if (traditional401k == null && isTraditional401kLine(lower)) {
-                val amount = extractCurrentAmount(line, nextLine, preferLargerIfTwo = false)
+                val amount = extractCurrentAmount(line, nextLine)
                 if (amount != null && amount > 0.0) {
                     traditional401k = amount
                     matchedLines.add("Traditional 401(k): ${formatLineMatch(line, amount)}")
@@ -140,9 +213,59 @@ object PaystubParser {
                 }
             }
 
-            // 6. Federal Income Tax
+            // 6. Union Dues / Working Dues / Assessment (can appear multiple times — sum them!)
+            if (isUnionDuesLine(lower)) {
+                val amount = extractCurrentAmount(line, nextLine)
+                if (amount != null && amount > 0.0) {
+                    unionDues = (unionDues ?: 0.0) + amount
+                    matchedLines.add("Union Dues: ${formatLineMatch(line, amount)}")
+                    continue
+                }
+            }
+
+            // 7. Social Security (OASDI)
+            if (socialSecurity == null && isSocialSecurityLine(lower)) {
+                val amount = extractCurrentAmount(line, nextLine)
+                if (amount != null && amount > 0.0) {
+                    socialSecurity = amount
+                    matchedLines.add("Social Security: ${formatLineMatch(line, amount)}")
+                    continue
+                }
+            }
+
+            // 8. Medicare
+            if (medicare == null && isMedicareLine(lower)) {
+                val amount = extractCurrentAmount(line, nextLine)
+                if (amount != null && amount > 0.0) {
+                    medicare = amount
+                    matchedLines.add("Medicare: ${formatLineMatch(line, amount)}")
+                    continue
+                }
+            }
+
+            // 9. NY Paid Family Leave (PFL)
+            if (nyPfl == null && isNyPflLine(lower)) {
+                val amount = extractCurrentAmount(line, nextLine)
+                if (amount != null && amount > 0.0) {
+                    nyPfl = amount
+                    matchedLines.add("NY PFL: ${formatLineMatch(line, amount)}")
+                    continue
+                }
+            }
+
+            // 10. NY State Disability Insurance (SDI)
+            if (nySdi == null && isNySdiLine(lower)) {
+                val amount = extractCurrentAmount(line, nextLine)
+                if (amount != null && amount > 0.0) {
+                    nySdi = amount
+                    matchedLines.add("NY SDI: ${formatLineMatch(line, amount)}")
+                    continue
+                }
+            }
+
+            // 11. Federal Income Tax
             if (federalTax == null && isFederalTaxLine(lower)) {
-                val amount = extractCurrentAmount(line, nextLine, preferLargerIfTwo = false)
+                val amount = extractCurrentAmount(line, nextLine)
                 if (amount != null && amount > 0.0) {
                     federalTax = amount
                     matchedLines.add("Federal Tax: ${formatLineMatch(line, amount)}")
@@ -150,13 +273,43 @@ object PaystubParser {
                 }
             }
 
-            // 7. Local / City / Municipal Tax
+            // 12. Local / NYC / Yonkers Tax (check before NY State so "New York City" isn't read as NY State)
             if (localTax == null && isLocalTaxLine(lower)) {
-                val amount = extractCurrentAmount(line, nextLine, preferLargerIfTwo = false)
+                val amount = extractCurrentAmount(line, nextLine)
                 if (amount != null && amount > 0.0) {
                     localTax = amount
-                    matchedLines.add("Local Tax: ${formatLineMatch(line, amount)}")
+                    detectedNyLocalType = when {
+                        lower.contains("nyc") || lower.contains("new york city") -> NyLocalTaxType.NYC_RESIDENT
+                        lower.contains("yonkers") -> NyLocalTaxType.YONKERS_RESIDENT
+                        else -> NyLocalTaxType.CUSTOM_LOCAL
+                    }
+                    matchedLines.add("Local/NYC Tax: ${formatLineMatch(line, amount)}")
                     continue
+                }
+            }
+
+            // 13. NY State / State Income Tax
+            if (stateTax == null && isStateTaxLine(lower)) {
+                val amount = extractCurrentAmount(line, nextLine)
+                if (amount != null && amount > 0.0) {
+                    stateTax = amount
+                    matchedLines.add("NY State Tax: ${formatLineMatch(line, amount)}")
+                    continue
+                }
+            }
+
+            // 14. Other common paycheck deductions (Medical, Dental, Vision, HSA, Annuity, Vacation Fund, etc.)
+            detectOtherNamedDeduction(lower)?.let { (label, isPreTax) ->
+                val amount = extractCurrentAmount(line, nextLine)
+                if (amount != null && amount > 0.0 && otherDeductions.none { it.name == label }) {
+                    otherDeductions.add(
+                        DetectedOtherDeduction(
+                            name = label,
+                            amount = amount,
+                            isPreTax = isPreTax
+                        )
+                    )
+                    matchedLines.add("$label: ${formatLineMatch(line, amount)}")
                 }
             }
         }
@@ -175,10 +328,20 @@ object PaystubParser {
             regularHourlyRate = regularRate,
             overtimeHourlyRate = overtimeRate,
             federalTaxAmount = federalTax,
+            stateTaxAmount = stateTax,
             localTaxAmount = localTax,
+            socialSecurityAmount = socialSecurity,
+            medicareAmount = medicare,
+            nyPflAmount = nyPfl,
+            nySdiAmount = nySdi,
+            unionDuesAmount = unionDues,
             traditional401kAmount = traditional401k,
             roth401kAmount = roth401k,
+            otherDeductions = otherDeductions,
             detected401kType = detected401kType,
+            detectedNyLocalType = detectedNyLocalType,
+            detectedFica = socialSecurity != null || medicare != null,
+            detectedNyStatutory = nyPfl != null || nySdi != null,
             matchedLines = matchedLines
         )
 
@@ -191,7 +354,7 @@ object PaystubParser {
             lower.contains("gross earnings") ||
             lower.contains("total gross") ||
             lower.contains("current gross") ||
-            Regex("""\bgross\b""").containsMatchIn(lower) && !lower.contains("taxable")
+            (Regex("""\bgross\b""").containsMatchIn(lower) && !lower.contains("taxable"))
     }
 
     private fun isNetPayLine(lower: String): Boolean {
@@ -230,6 +393,53 @@ object PaystubParser {
             (lower.contains("traditional") && lower.contains("401"))
     }
 
+    private fun isUnionDuesLine(lower: String): Boolean {
+        if (lower.contains("employer") || lower.contains("er ")) return false
+        return lower.contains("union dues") ||
+            lower.contains("working dues") ||
+            lower.contains("local dues") ||
+            lower.contains("union assessment") ||
+            lower.contains("working assessment") ||
+            lower.contains("dues checkoff") ||
+            lower.contains("union pac") ||
+            Regex("""\b(union|dues)\b""").containsMatchIn(lower)
+    }
+
+    private fun isSocialSecurityLine(lower: String): Boolean {
+        if (lower.contains("employer") || lower.contains("er ") || lower.contains("taxable") || lower.contains("wages")) return false
+        return lower.contains("social security") ||
+            lower.contains("soc sec") ||
+            lower.contains("oasdi") ||
+            lower.contains("fica ss") ||
+            lower.contains("fica-ss") ||
+            Regex("""\bss tax\b""").containsMatchIn(lower)
+    }
+
+    private fun isMedicareLine(lower: String): Boolean {
+        if (lower.contains("employer") || lower.contains("er ") || lower.contains("taxable") || lower.contains("wages")) return false
+        return lower.contains("medicare") ||
+            lower.contains("fica med") ||
+            lower.contains("fica-med") ||
+            Regex("""\bmed tax\b""").containsMatchIn(lower)
+    }
+
+    private fun isNyPflLine(lower: String): Boolean {
+        return lower.contains("ny pfl") ||
+            lower.contains("nys pfl") ||
+            lower.contains("paid family") ||
+            lower.contains("nyfli") ||
+            Regex("""\bpfl\b""").containsMatchIn(lower)
+    }
+
+    private fun isNySdiLine(lower: String): Boolean {
+        return lower.contains("ny sdi") ||
+            lower.contains("nys sdi") ||
+            lower.contains("ny disability") ||
+            lower.contains("nys disability") ||
+            lower.contains("state disability") ||
+            Regex("""\bsdi\b""").containsMatchIn(lower)
+    }
+
     private fun isFederalTaxLine(lower: String): Boolean {
         if (lower.contains("taxable") || lower.contains("wages") || lower.contains("fica") ||
             lower.contains("medicare") || lower.contains("social") || lower.contains("oasdi") ||
@@ -248,8 +458,11 @@ object PaystubParser {
     }
 
     private fun isLocalTaxLine(lower: String): Boolean {
-        if (lower.contains("taxable") || lower.contains("wages")) return false
-        return lower.contains("local tax") ||
+        if (lower.contains("taxable") || lower.contains("wages") || lower.contains("union") || lower.contains("dues")) return false
+        return lower.contains("nyc") ||
+            lower.contains("new york city") ||
+            lower.contains("yonkers") ||
+            lower.contains("local tax") ||
             lower.contains("local income") ||
             lower.contains("local withholding") ||
             lower.contains("local w/h") ||
@@ -258,20 +471,64 @@ object PaystubParser {
             lower.contains("municipal tax") ||
             lower.contains("county tax") ||
             lower.contains("school district") ||
-            Regex("""\b(lit|lwt|local)\b""").containsMatchIn(lower)
+            Regex("""\b(lit|lwt)\b""").containsMatchIn(lower)
     }
 
-    /**
-     * Extracts the current pay-period dollar amount from a line (or the next line if the label
-     * was separated from its numbers by OCR).
-     * When a paystub line contains both Current and YTD columns (e.g. `240.00   3,120.00`),
-     * the first value is Current and the second is YTD.
-     */
-    private fun extractCurrentAmount(
-        line: String,
-        nextLine: String?,
-        preferLargerIfTwo: Boolean
-    ): Double? {
+    private fun isStateTaxLine(lower: String): Boolean {
+        if (lower.contains("taxable") || lower.contains("wages") || lower.contains("disability") ||
+            lower.contains("sdi") || lower.contains("pfl") || lower.contains("unemployment") ||
+            lower.contains("sui") || lower.contains("suta") || lower.contains("new york city") ||
+            lower.contains("nyc")
+        ) {
+            return false
+        }
+        return lower.contains("ny state") ||
+            lower.contains("nys tax") ||
+            lower.contains("nys income") ||
+            lower.contains("nys withholding") ||
+            lower.contains("new york state") ||
+            lower.contains("ny income") ||
+            lower.contains("ny withholding") ||
+            lower.contains("state income") ||
+            lower.contains("state tax") ||
+            lower.contains("state withholding") ||
+            lower.contains("state w/h") ||
+            Regex("""\b(sit|swt|nys wh|ny sit)\b""").containsMatchIn(lower)
+    }
+
+    /** Returns (displayLabel, isPreTax) for common non-tax paycheck deductions. */
+    private fun detectOtherNamedDeduction(lower: String): Pair<String, Boolean>? {
+        if (lower.contains("employer") || lower.contains("er ") || lower.contains("match")) return null
+        return when {
+            lower.contains("medical") || lower.contains("health ins") || lower.contains("health plan") ->
+                "Health / Medical" to true
+            lower.contains("dental") ->
+                "Dental Insurance" to true
+            lower.contains("vision") ->
+                "Vision Insurance" to true
+            Regex("""\bhsa\b""").containsMatchIn(lower) ->
+                "HSA Contribution" to true
+            Regex("""\bfsa\b""").containsMatchIn(lower) ->
+                "FSA Contribution" to true
+            lower.contains("commuter") || lower.contains("transit") || lower.contains("parking") ->
+                "Transit / Commuter" to true
+            lower.contains("vacation fund") || lower.contains("holiday fund") ->
+                "Vacation Fund" to false
+            lower.contains("annuity") ->
+                "Annuity Fund" to false
+            lower.contains("pension") ->
+                "Pension Fund" to false
+            lower.contains("benefit fund") || lower.contains("welfare") ->
+                "Benefit / Welfare" to false
+            lower.contains("life ins") || lower.contains("add ins") ->
+                "Life Insurance" to false
+            lower.contains("long term dis") || lower.contains("short term dis") || Regex("""\b(ltd|std)\b""").containsMatchIn(lower) ->
+                "Disability Insurance" to false
+            else -> null
+        }
+    }
+
+    private fun extractCurrentAmount(line: String, nextLine: String?): Double? {
         val valuesOnLine = extractMoneyValues(line)
         val candidates = if (valuesOnLine.isNotEmpty()) {
             valuesOnLine
@@ -282,14 +539,10 @@ object PaystubParser {
         }
 
         if (candidates.isEmpty()) return null
-        if (candidates.size == 1) return candidates.first()
-
-        // Typically [Current, YTD] on paystubs; Current is first (and usually <= YTD).
-        return if (preferLargerIfTwo) candidates.maxOrNull() else candidates.first()
+        return candidates.first()
     }
 
     private fun extractHourlyRate(line: String, nextLine: String?): Double? {
-        // Look for explicit "Rate: $28.50" or "$28.50/hr" first
         val explicitRate = Regex("""(?i)(?:rate[:\s]*\$?\s*(\d{1,3}\.\d{2})|\$?\s*(\d{1,3}\.\d{2})\s*/\s*hr)""")
             .find(line)
         if (explicitRate != null) {
@@ -297,7 +550,6 @@ object PaystubParser {
             raw?.toDoubleOrNull()?.let { if (it in 5.0..500.0) return it }
         }
 
-        // Standard earnings row format: "Regular   40.00   28.50   1,140.00" -> [hours, rate, total]
         val values = extractMoneyValues(line).ifEmpty {
             if (nextLine != null && !containsAlphaKeyword(nextLine)) extractMoneyValues(nextLine) else emptyList()
         }
@@ -308,7 +560,6 @@ object PaystubParser {
             if (hours > 0 && rate in 5.0..500.0 && abs(hours * rate - total) <= 1.0) {
                 return rate
             }
-            // Alternate column order: [rate, hours, total]
             if (values[0] in 5.0..500.0 && values[1] > 0 && abs(values[0] * values[1] - total) <= 1.0) {
                 return values[0]
             }
@@ -317,7 +568,6 @@ object PaystubParser {
     }
 
     private fun extractMoneyValues(text: String): List<Double> {
-        // Strip "401(k)" / "401k" before matching numbers so "401" is never misread
         val sanitized = text.replace(Regex("""(?i)401\s*\(?k\)?"""), " ")
         return MONEY_REGEX.findAll(sanitized).mapNotNull { match ->
             val cleaned = match.value
@@ -343,20 +593,29 @@ object PaystubParser {
     }
 
     val SAMPLE_PAYSTUB_TEXT = """
-ACME MANUFACTURING LLC - EARNINGS STATEMENT
-Pay Period: 12/01/2026 - 12/14/2026
+METRO NY CONTRACTORS INC. - WEEKLY PAYSTUB
+Pay Period: 12/10/2026 - 12/16/2026
 
 EARNINGS          HOURS     RATE      CURRENT       YTD
-Regular           80.00    28.50     2,280.00   54,720.00
-Overtime          10.00    42.75       427.50    6,412.50
-Gross Pay                            2,707.50   61,132.50
+Regular           35.00    42.00     1,470.00   70,560.00
+Overtime           6.00    63.00       378.00   12,096.00
+Gross Pay                            1,848.00   82,656.00
 
-TAXES & DEDUCTIONS                    CURRENT       YTD
-Federal Income Tax                    -305.41    7,120.40
-Local City Tax                         -67.69    1,528.31
-Traditional 401(k)                    -162.45    3,667.95
-Roth 401(k)                            -54.15    1,222.65
+TAXES                                 CURRENT       YTD
+Federal Income Tax                    -225.80   10,120.00
+NY State Tax                           -84.10    3,810.00
+NYC Local Tax                          -58.20    2,615.00
+Social Security (OASDI)               -111.79    5,010.00
+Medicare                               -26.14    1,172.00
+NY PFL                                  -7.98      357.00
+NY SDI                                  -0.60       28.80
 
-Net Pay                              2,117.80   47,593.19
+DEDUCTIONS                            CURRENT       YTD
+Traditional 401(k)                    -110.88    4,959.36
+Roth 401(k)                            -36.96    1,653.12
+Union Dues                             -46.20    2,066.40
+Medical Insurance                      -45.00    2,160.00
+
+Net Pay                              1,094.35   48,704.32
 """.trim()
 }

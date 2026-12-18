@@ -585,6 +585,25 @@ private fun PaySummaryHeroCard(
 
             AnimatedVisibility(visible = showDeductionBreakdown) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (summary.usedProgressiveBrackets && summary.grossPay > 0.0) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "2026 Brackets (${settings.filingStatus.label}): " +
+                                    "Fed ${Formatters.percent(summary.federalMarginalBracketPercent)} · " +
+                                    "NY ${Formatters.percent(summary.stateMarginalBracketPercent)} " +
+                                    "(Total tax: ${Formatters.percent(summary.effectiveTotalTaxRatePercent)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
                     if (summary.traditional401kAmount > 0.0 || settings.activeTraditional401kPercent > 0.0) {
                         BreakdownRow(
                             label = "Traditional 401(k) (${Formatters.percent(settings.activeTraditional401kPercent)} pre-tax)",
@@ -592,16 +611,66 @@ private fun PaySummaryHeroCard(
                             amountColor = MaterialTheme.colorScheme.onSurface
                         )
                     }
+                    summary.itemizedCustomDeductions.filter { it.isPreTax }.forEach { ded ->
+                        BreakdownRow(
+                            label = "${ded.name} (pre-tax)",
+                            amount = "-${Formatters.currency(ded.amount)}",
+                            amountColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     BreakdownRow(
-                        label = "Federal Tax",
+                        label = "Federal Income Tax",
                         amount = "-${Formatters.currency(summary.federalTaxAmount)}",
                         amountColor = negativeColor
                     )
-                    BreakdownRow(
-                        label = "Local Tax",
-                        amount = "-${Formatters.currency(summary.localTaxAmount)}",
-                        amountColor = negativeColor
-                    )
+                    if (summary.stateTaxAmount > 0.0 || summary.usedProgressiveBrackets) {
+                        BreakdownRow(
+                            label = "NY State Income Tax",
+                            amount = "-${Formatters.currency(summary.stateTaxAmount)}",
+                            amountColor = negativeColor
+                        )
+                    }
+                    if (summary.localTaxAmount > 0.0) {
+                        BreakdownRow(
+                            label = if (summary.usedProgressiveBrackets) {
+                                "Local Tax (${settings.nyLocalTaxType.label})"
+                            } else {
+                                "Local Tax"
+                            },
+                            amount = "-${Formatters.currency(summary.localTaxAmount)}",
+                            amountColor = negativeColor
+                        )
+                    }
+                    val ficaTotal = summary.socialSecurityAmount + summary.medicareAmount
+                    if (ficaTotal > 0.0) {
+                        BreakdownRow(
+                            label = "Social Security & Medicare (FICA)",
+                            amount = "-${Formatters.currency(ficaTotal)}",
+                            amountColor = negativeColor
+                        )
+                    }
+                    val nyStatTotal = summary.nyPflAmount + summary.nySdiAmount
+                    if (nyStatTotal > 0.0) {
+                        BreakdownRow(
+                            label = "NY PFL & SDI",
+                            amount = "-${Formatters.currency(nyStatTotal)}",
+                            amountColor = negativeColor
+                        )
+                    }
+                    if (summary.unionDuesAmount > 0.0) {
+                        BreakdownRow(
+                            label = "Union Dues",
+                            amount = "-${Formatters.currency(summary.unionDuesAmount)}",
+                            amountColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    summary.itemizedCustomDeductions.filterNot { it.isPreTax }.forEach { ded ->
+                        BreakdownRow(
+                            label = ded.name,
+                            amount = "-${Formatters.currency(ded.amount)}",
+                            amountColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     if (summary.roth401kAmount > 0.0 || settings.activeRoth401kPercent > 0.0) {
                         BreakdownRow(
                             label = "Roth 401(k) (${Formatters.percent(settings.activeRoth401kPercent)} post-tax)",
@@ -611,7 +680,7 @@ private fun PaySummaryHeroCard(
                     }
                     if (summary.traditionalTaxSavingsEstimate > 0.01) {
                         Text(
-                            text = "Pre-tax Traditional 401(k) saves ~${Formatters.currency(summary.traditionalTaxSavingsEstimate)} in federal tax this period.",
+                            text = "Pre-tax Traditional 401(k) saves ~${Formatters.currency(summary.traditionalTaxSavingsEstimate)} in Federal & NY tax this period.",
                             style = MaterialTheme.typography.bodySmall,
                             color = positiveColor,
                             modifier = Modifier.padding(top = 2.dp)

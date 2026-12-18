@@ -19,6 +19,29 @@ enum class Contribution401kType {
 }
 
 @Serializable
+enum class FilingStatus(val label: String) {
+    SINGLE("Single"),
+    MARRIED_JOINT("Married Joint"),
+    HEAD_OF_HOUSEHOLD("Head of House")
+}
+
+@Serializable
+enum class TaxCalculationMode {
+    /** Uses 2026 progressive IRS Pub 15-T + NY State (+ NYC/Yonkers) brackets so OT scales tax brackets automatically. */
+    PROGRESSIVE_NY_FEDERAL,
+    /** Uses user-entered or scanned flat percentages / fixed dollar amounts. */
+    FLAT_CUSTOM
+}
+
+@Serializable
+enum class NyLocalTaxType(val label: String) {
+    NYC_RESIDENT("NYC (Progressive)"),
+    YONKERS_RESIDENT("Yonkers (16.75% NYS)"),
+    CUSTOM_LOCAL("Other / Custom Local"),
+    NONE("None (NY Outside NYC)")
+}
+
+@Serializable
 enum class PayrollCycleType {
     WEEKLY,
     BI_WEEKLY,
@@ -30,6 +53,16 @@ enum class PayPeriodFilter(val label: String) {
     THIS_MONTH("This Month"),
     ALL_TIME("All Time")
 }
+
+@Serializable
+data class CustomDeduction(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val value: Double,
+    val mode: DeductionMode = DeductionMode.PERCENTAGE,
+    /** Pre-tax deductions (e.g. Health/Dental/Vision/HSA) lower Federal & NY taxable wages. */
+    val isPreTax: Boolean = false
+)
 
 @Serializable
 data class TimeEntry(
@@ -89,14 +122,36 @@ data class PaySettings(
     val overtimeMultiplier: Double = 1.5,
     val useCustomOvertimeRate: Boolean = false,
     val customOvertimeHourlyRate: Double = 42.0,
+
+    // Tax calculation engine (defaults to 2026 Progressive Federal + NY brackets for accurate OT scaling)
+    val taxCalculationMode: TaxCalculationMode = TaxCalculationMode.PROGRESSIVE_NY_FEDERAL,
+    val filingStatus: FilingStatus = FilingStatus.SINGLE,
+    val nyLocalTaxType: NyLocalTaxType = NyLocalTaxType.NYC_RESIDENT,
+    val includeFicaTaxes: Boolean = true,
+    val includeNyStatutoryTaxes: Boolean = true, // NY PFL (0.432%) + NY SDI ($0.60/wk cap)
+    val extraFederalWithholding: Double = 0.0,
+    val extraStateWithholding: Double = 0.0,
+
+    // Flat / manual tax fields (used when taxCalculationMode == FLAT_CUSTOM or nyLocalTaxType == CUSTOM_LOCAL)
     val federalTaxValue: Double = 12.0,
     val federalTaxMode: DeductionMode = DeductionMode.PERCENTAGE,
+    val stateTaxValue: Double = 5.4,
+    val stateTaxMode: DeductionMode = DeductionMode.PERCENTAGE,
     val localTaxValue: Double = 2.5,
     val localTaxMode: DeductionMode = DeductionMode.PERCENTAGE,
+
+    // Union dues (auto-filled by paycheck scanner or edited manually)
+    val unionDuesValue: Double = 0.0,
+    val unionDuesMode: DeductionMode = DeductionMode.PERCENTAGE,
+
+    // Additional paycheck deductions (Health, Dental, Vision, Annuity, Vacation Fund, etc.)
+    val customDeductions: List<CustomDeduction> = emptyList(),
+
+    // 401(k) deductions
     val contribution401kType: Contribution401kType = Contribution401kType.TRADITIONAL,
     val traditional401kPercent: Double = 6.0,
     val roth401kPercent: Double = 0.0,
-    val payPeriodsPerYear: Int = 26
+    val payPeriodsPerYear: Int = 52
 ) {
     val effectiveOvertimeRate: Double
         get() = if (useCustomOvertimeRate) {

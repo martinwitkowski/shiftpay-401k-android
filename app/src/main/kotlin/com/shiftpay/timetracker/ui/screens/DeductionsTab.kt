@@ -11,6 +11,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,10 +28,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -45,6 +49,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -74,25 +79,31 @@ import com.shiftpay.timetracker.data.AndroidBackupManager
 import com.shiftpay.timetracker.domain.ParsedPaystubResult
 import com.shiftpay.timetracker.domain.PaystubParser
 import com.shiftpay.timetracker.model.Contribution401kType
+import com.shiftpay.timetracker.model.CustomDeduction
 import com.shiftpay.timetracker.model.DeductionMode
+import com.shiftpay.timetracker.model.FilingStatus
+import com.shiftpay.timetracker.model.NyLocalTaxType
 import com.shiftpay.timetracker.model.PaySettings
+import com.shiftpay.timetracker.model.TaxCalculationMode
 import com.shiftpay.timetracker.scanner.CheckTextRecognizer
 import com.shiftpay.timetracker.ui.Formatters
 import com.shiftpay.timetracker.ui.ShiftPayUiState
 import kotlinx.coroutines.launch
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DeductionsTab(
     uiState: ShiftPayUiState,
     onUpdatePaySettings: ((PaySettings) -> PaySettings) -> Unit,
+    onAddCustomDeduction: (CustomDeduction) -> Unit,
+    onRemoveCustomDeduction: (String) -> Unit,
     onScanStarted: () -> Unit,
     onScannedTextReady: (String) -> Unit,
     onScanFailed: (String) -> Unit,
     onUpdateScannedGross: (Double?) -> Unit,
     onDismissScanResult: () -> Unit,
-    onApplyScanResult: (ParsedPaystubResult, Boolean, Boolean) -> Unit,
+    onApplyScanResult: (ParsedPaystubResult, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onToggleAutoBackupOnChange: (Boolean) -> Unit,
     onToggleDailyBackup: (Boolean) -> Unit,
     onLinkBackupFile: (Uri) -> Unit,
@@ -107,22 +118,19 @@ fun DeductionsTab(
     val backup = uiState.backupSettings
 
     var showPasteDialog by remember { mutableStateOf(false) }
+    var showAddDeductionDialog by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
     val createBackupDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
-        if (uri != null) {
-            onLinkBackupFile(uri)
-        }
+        if (uri != null) onLinkBackupFile(uri)
     }
 
     val importCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            onImportCsvBackup(uri)
-        }
+        if (uri != null) onImportCsvBackup(uri)
     }
 
     fun scanImageUri(uri: Uri) {
@@ -140,9 +148,7 @@ fun DeductionsTab(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
         val uri = pendingCameraUri
-        if (success && uri != null) {
-            scanImageUri(uri)
-        }
+        if (success && uri != null) scanImageUri(uri)
     }
 
     fun launchCamera() {
@@ -154,61 +160,52 @@ fun DeductionsTab(
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            launchCamera()
-        } else {
-            onScanFailed("Camera permission is needed to take a photo of your check. You can still pick from Gallery or paste text.")
-        }
+        if (granted) launchCamera()
+        else onScanFailed("Camera permission is needed to take a photo of your check. You can still pick from Gallery or paste text.")
     }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
-            scanImageUri(uri)
-        }
+        if (uri != null) scanImageUri(uri)
     }
 
-    // Local text states synced with persisted settings so typing decimals like "28." stays smooth
     var regRateText by remember { mutableStateOf(Formatters.decimalInput(settings.regularHourlyRate)) }
     var otMultText by remember { mutableStateOf(Formatters.decimalInput(settings.overtimeMultiplier)) }
     var customOtText by remember { mutableStateOf(Formatters.decimalInput(settings.customOvertimeHourlyRate)) }
     var fedTaxText by remember { mutableStateOf(Formatters.decimalInput(settings.federalTaxValue)) }
+    var stateTaxText by remember { mutableStateOf(Formatters.decimalInput(settings.stateTaxValue)) }
     var localTaxText by remember { mutableStateOf(Formatters.decimalInput(settings.localTaxValue)) }
+    var extraFedText by remember { mutableStateOf(Formatters.decimalInput(settings.extraFederalWithholding)) }
+    var extraStateText by remember { mutableStateOf(Formatters.decimalInput(settings.extraStateWithholding)) }
+    var unionDuesText by remember { mutableStateOf(Formatters.decimalInput(settings.unionDuesValue)) }
     var trad401kText by remember { mutableStateOf(Formatters.decimalInput(settings.traditional401kPercent)) }
     var roth401kText by remember { mutableStateOf(Formatters.decimalInput(settings.roth401kPercent)) }
 
-    // Sync inputs if settings are updated externally (e.g., from Scan Check or 401k Calculator)
     LaunchedEffect(
         settings.regularHourlyRate,
         settings.overtimeMultiplier,
         settings.customOvertimeHourlyRate,
         settings.federalTaxValue,
+        settings.stateTaxValue,
         settings.localTaxValue,
+        settings.extraFederalWithholding,
+        settings.extraStateWithholding,
+        settings.unionDuesValue,
         settings.traditional401kPercent,
         settings.roth401kPercent
     ) {
-        if (regRateText.toDoubleOrNull() != settings.regularHourlyRate) {
-            regRateText = Formatters.decimalInput(settings.regularHourlyRate)
-        }
-        if (otMultText.toDoubleOrNull() != settings.overtimeMultiplier) {
-            otMultText = Formatters.decimalInput(settings.overtimeMultiplier)
-        }
-        if (customOtText.toDoubleOrNull() != settings.customOvertimeHourlyRate) {
-            customOtText = Formatters.decimalInput(settings.customOvertimeHourlyRate)
-        }
-        if (fedTaxText.toDoubleOrNull() != settings.federalTaxValue) {
-            fedTaxText = Formatters.decimalInput(settings.federalTaxValue)
-        }
-        if (localTaxText.toDoubleOrNull() != settings.localTaxValue) {
-            localTaxText = Formatters.decimalInput(settings.localTaxValue)
-        }
-        if (trad401kText.toDoubleOrNull() != settings.traditional401kPercent) {
-            trad401kText = Formatters.decimalInput(settings.traditional401kPercent)
-        }
-        if (roth401kText.toDoubleOrNull() != settings.roth401kPercent) {
-            roth401kText = Formatters.decimalInput(settings.roth401kPercent)
-        }
+        if (regRateText.toDoubleOrNull() != settings.regularHourlyRate) regRateText = Formatters.decimalInput(settings.regularHourlyRate)
+        if (otMultText.toDoubleOrNull() != settings.overtimeMultiplier) otMultText = Formatters.decimalInput(settings.overtimeMultiplier)
+        if (customOtText.toDoubleOrNull() != settings.customOvertimeHourlyRate) customOtText = Formatters.decimalInput(settings.customOvertimeHourlyRate)
+        if (fedTaxText.toDoubleOrNull() != settings.federalTaxValue) fedTaxText = Formatters.decimalInput(settings.federalTaxValue)
+        if (stateTaxText.toDoubleOrNull() != settings.stateTaxValue) stateTaxText = Formatters.decimalInput(settings.stateTaxValue)
+        if (localTaxText.toDoubleOrNull() != settings.localTaxValue) localTaxText = Formatters.decimalInput(settings.localTaxValue)
+        if (extraFedText.toDoubleOrNull() != settings.extraFederalWithholding) extraFedText = Formatters.decimalInput(settings.extraFederalWithholding)
+        if (extraStateText.toDoubleOrNull() != settings.extraStateWithholding) extraStateText = Formatters.decimalInput(settings.extraStateWithholding)
+        if (unionDuesText.toDoubleOrNull() != settings.unionDuesValue) unionDuesText = Formatters.decimalInput(settings.unionDuesValue)
+        if (trad401kText.toDoubleOrNull() != settings.traditional401kPercent) trad401kText = Formatters.decimalInput(settings.traditional401kPercent)
+        if (roth401kText.toDoubleOrNull() != settings.roth401kPercent) roth401kText = Formatters.decimalInput(settings.roth401kPercent)
     }
 
     LazyColumn(
@@ -240,7 +237,7 @@ fun DeductionsTab(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
-                                text = "Auto-calculate Federal tax, Local tax & 401(k) rates on-device",
+                                text = "Auto-detects Federal, NY/NYC taxes, FICA, Union Dues, 401(k) & benefits",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                             )
@@ -254,10 +251,7 @@ fun DeductionsTab(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.5.dp
-                            )
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
                             Text(
                                 text = "Reading check with on-device OCR...",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -307,7 +301,7 @@ fun DeductionsTab(
                         ) {
                             Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Paste Digital Stub or Try Sample Check")
+                            Text("Paste Digital Stub or Try NY Union Sample")
                         }
                     }
 
@@ -337,9 +331,7 @@ fun DeductionsTab(
                                         regularHourlyRate = parsed,
                                         customOvertimeHourlyRate = if (!current.useCustomOvertimeRate) {
                                             parsed * current.overtimeMultiplier
-                                        } else {
-                                            current.customOvertimeHourlyRate
-                                        }
+                                        } else current.customOvertimeHourlyRate
                                     )
                                 }
                             }
@@ -382,11 +374,7 @@ fun DeductionsTab(
                             onUpdatePaySettings { current ->
                                 current.copy(
                                     useCustomOvertimeRate = useCustom,
-                                    customOvertimeHourlyRate = if (useCustom) {
-                                        current.effectiveOvertimeRate
-                                    } else {
-                                        current.customOvertimeHourlyRate
-                                    }
+                                    customOvertimeHourlyRate = if (useCustom) current.effectiveOvertimeRate else current.customOvertimeHourlyRate
                                 )
                             }
                         }
@@ -401,9 +389,7 @@ fun DeductionsTab(
                         onValueChange = { input ->
                             customOtText = input
                             input.toDoubleOrNull()?.let { parsed ->
-                                if (parsed >= 0.0) {
-                                    onUpdatePaySettings { it.copy(customOvertimeHourlyRate = parsed) }
-                                }
+                                if (parsed >= 0.0) onUpdatePaySettings { it.copy(customOvertimeHourlyRate = parsed) }
                             }
                         },
                         label = { Text("Overtime Hourly Rate") },
@@ -482,49 +468,227 @@ fun DeductionsTab(
             }
         }
 
-        // 3. Federal & Local Tax Deductions Card
+        // 3. Federal, NY State, NYC & Statutory Taxes Card
         item {
-            SectionCard(title = "Tax Deductions") {
-                TaxInputRow(
-                    label = "Federal Taxes",
-                    valueText = fedTaxText,
-                    mode = settings.federalTaxMode,
-                    onValueChange = { input ->
-                        fedTaxText = input
-                        input.toDoubleOrNull()?.let { parsed ->
-                            if (parsed >= 0.0) {
-                                onUpdatePaySettings { it.copy(federalTaxValue = parsed) }
-                            }
-                        }
-                    },
-                    onModeChange = { newMode ->
-                        onUpdatePaySettings { it.copy(federalTaxMode = newMode) }
-                    }
+            SectionCard(title = "Federal & New York Taxes") {
+                val modeOptions = listOf(
+                    TaxCalculationMode.PROGRESSIVE_NY_FEDERAL to "NY + Fed Brackets",
+                    TaxCalculationMode.FLAT_CUSTOM to "Flat Rates"
                 )
-
-                Spacer(Modifier.height(14.dp))
-
-                TaxInputRow(
-                    label = "Local Taxes",
-                    valueText = localTaxText,
-                    mode = settings.localTaxMode,
-                    onValueChange = { input ->
-                        localTaxText = input
-                        input.toDoubleOrNull()?.let { parsed ->
-                            if (parsed >= 0.0) {
-                                onUpdatePaySettings { it.copy(localTaxValue = parsed) }
-                            }
-                        }
-                    },
-                    onModeChange = { newMode ->
-                        onUpdatePaySettings { it.copy(localTaxMode = newMode) }
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    modeOptions.forEachIndexed { idx, (mode, label) ->
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(idx, modeOptions.size),
+                            selected = settings.taxCalculationMode == mode,
+                            onClick = { onUpdatePaySettings { it.copy(taxCalculationMode = mode) } },
+                            label = { Text(label) }
+                        )
                     }
-                )
+                }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
+
+                if (settings.taxCalculationMode == TaxCalculationMode.PROGRESSIVE_NY_FEDERAL) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Uses 2026 IRS Federal + NY State progressive payroll withholding tables. Working overtime automatically scales your tax bracket on that check.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Tax Filing Status",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        FilingStatus.entries.forEachIndexed { idx, status ->
+                            SegmentedButton(
+                                shape = SegmentedButtonDefaults.itemShape(idx, FilingStatus.entries.size),
+                                selected = settings.filingStatus == status,
+                                onClick = { onUpdatePaySettings { it.copy(filingStatus = status) } },
+                                label = { Text(status.label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "New York Local Tax",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        NyLocalTaxType.entries.forEach { localType ->
+                            FilterChip(
+                                selected = settings.nyLocalTaxType == localType,
+                                onClick = { onUpdatePaySettings { it.copy(nyLocalTaxType = localType) } },
+                                label = { Text(localType.label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+
+                    if (settings.nyLocalTaxType == NyLocalTaxType.CUSTOM_LOCAL) {
+                        Spacer(Modifier.height(8.dp))
+                        TaxInputRow(
+                            label = "Custom Local Tax",
+                            valueText = localTaxText,
+                            mode = settings.localTaxMode,
+                            onValueChange = { input ->
+                                localTaxText = input
+                                input.toDoubleOrNull()?.let { v ->
+                                    if (v >= 0.0) onUpdatePaySettings { it.copy(localTaxValue = v) }
+                                }
+                            },
+                            onModeChange = { m -> onUpdatePaySettings { it.copy(localTaxMode = m) } }
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = extraFedText,
+                            onValueChange = { input ->
+                                extraFedText = input
+                                input.toDoubleOrNull()?.let { v ->
+                                    if (v >= 0.0) onUpdatePaySettings { it.copy(extraFederalWithholding = v) }
+                                }
+                            },
+                            label = { Text("Extra Fed $/chk") },
+                            prefix = { Text("$") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = extraStateText,
+                            onValueChange = { input ->
+                                extraStateText = input
+                                input.toDoubleOrNull()?.let { v ->
+                                    if (v >= 0.0) onUpdatePaySettings { it.copy(extraStateWithholding = v) }
+                                }
+                            },
+                            label = { Text("Extra NY $/chk") },
+                            prefix = { Text("$") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                } else {
+                    TaxInputRow(
+                        label = "Federal Income Tax",
+                        valueText = fedTaxText,
+                        mode = settings.federalTaxMode,
+                        onValueChange = { input ->
+                            fedTaxText = input
+                            input.toDoubleOrNull()?.let { parsed ->
+                                if (parsed >= 0.0) onUpdatePaySettings { it.copy(federalTaxValue = parsed) }
+                            }
+                        },
+                        onModeChange = { newMode -> onUpdatePaySettings { it.copy(federalTaxMode = newMode) } }
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+
+                    TaxInputRow(
+                        label = "NY State Income Tax",
+                        valueText = stateTaxText,
+                        mode = settings.stateTaxMode,
+                        onValueChange = { input ->
+                            stateTaxText = input
+                            input.toDoubleOrNull()?.let { parsed ->
+                                if (parsed >= 0.0) onUpdatePaySettings { it.copy(stateTaxValue = parsed) }
+                            }
+                        },
+                        onModeChange = { newMode -> onUpdatePaySettings { it.copy(stateTaxMode = newMode) } }
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+
+                    TaxInputRow(
+                        label = "Local / NYC Tax",
+                        valueText = localTaxText,
+                        mode = settings.localTaxMode,
+                        onValueChange = { input ->
+                            localTaxText = input
+                            input.toDoubleOrNull()?.let { parsed ->
+                                if (parsed >= 0.0) onUpdatePaySettings { it.copy(localTaxValue = parsed) }
+                            }
+                        },
+                        onModeChange = { newMode -> onUpdatePaySettings { it.copy(localTaxMode = newMode) } }
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                Spacer(Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "FICA (Social Security 6.2% + Medicare 1.45%)",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "2026 OASDI wage base: $184,500",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.includeFicaTaxes,
+                        onCheckedChange = { checked -> onUpdatePaySettings { it.copy(includeFicaTaxes = checked) } }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "NY Statutory (PFL 0.432% + SDI $0.60/wk)",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "2026 NY Paid Family Leave & Disability",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.includeNyStatutoryTaxes,
+                        onCheckedChange = { checked -> onUpdatePaySettings { it.copy(includeNyStatutoryTaxes = checked) } }
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Paycheck Frequency",
-                    style = MaterialTheme.typography.labelLarge,
+                    text = "Paycheck Frequency (used for bracket annualization)",
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(6.dp))
@@ -532,12 +696,7 @@ fun DeductionsTab(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(
-                        52 to "Weekly",
-                        26 to "Bi-Weekly",
-                        24 to "2x/Mo",
-                        12 to "Monthly"
-                    ).forEach { (periods, label) ->
+                    listOf(52 to "Weekly", 26 to "Bi-Weekly", 24 to "2x/Mo", 12 to "Monthly").forEach { (periods, label) ->
                         FilterChip(
                             selected = settings.payPeriodsPerYear == periods,
                             onClick = { onUpdatePaySettings { it.copy(payPeriodsPerYear = periods) } },
@@ -548,7 +707,102 @@ fun DeductionsTab(
             }
         }
 
-        // 4. 401(k) Deduction Card (Traditional / Roth / Split)
+        // 4. Union Dues & Other Deductions Card
+        item {
+            SectionCard(title = "Union Dues & Other Deductions") {
+                TaxInputRow(
+                    label = "Union Dues",
+                    valueText = unionDuesText,
+                    mode = settings.unionDuesMode,
+                    onValueChange = { input ->
+                        unionDuesText = input
+                        input.toDoubleOrNull()?.let { parsed ->
+                            if (parsed >= 0.0) onUpdatePaySettings { it.copy(unionDuesValue = parsed) }
+                        }
+                    },
+                    onModeChange = { m -> onUpdatePaySettings { it.copy(unionDuesMode = m) } }
+                )
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                Spacer(Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Additional Check Deductions",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    TextButton(onClick = { showAddDeductionDialog = true }) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add")
+                    }
+                }
+
+                if (settings.customDeductions.isEmpty()) {
+                    Text(
+                        text = "No extra deductions yet. Scan a check or tap + Add for Medical, Dental, Annuity, Vacation Fund, etc.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        settings.customDeductions.forEach { ded ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ded.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        val amountStr = if (ded.mode == DeductionMode.PERCENTAGE) {
+                                            "${Formatters.percent(ded.value)} of gross"
+                                        } else {
+                                            "${Formatters.currency(ded.value)} / paycheck"
+                                        }
+                                        val taxLabel = if (ded.isPreTax) "Pre-tax" else "Post-tax"
+                                        Text(
+                                            text = "$amountStr · $taxLabel",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onRemoveCustomDeduction(ded.id) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = "Remove ${ded.name}",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. 401(k) Deduction Card (Traditional / Roth / Split)
         item {
             SectionCard(title = "401(k) Deduction") {
                 val options = listOf(
@@ -564,7 +818,6 @@ fun DeductionsTab(
                             onClick = {
                                 onUpdatePaySettings { current ->
                                     val updated = current.copy(contribution401kType = type)
-                                    // If switching from Traditional to Roth and Roth was 0, carry over percent smoothly
                                     when (type) {
                                         Contribution401kType.ROTH -> if (updated.roth401kPercent == 0.0 && updated.traditional401kPercent > 0.0) {
                                             updated.copy(roth401kPercent = updated.traditional401kPercent)
@@ -661,7 +914,7 @@ fun DeductionsTab(
                     Text(
                         text = when (settings.contribution401kType) {
                             Contribution401kType.TRADITIONAL ->
-                                "Traditional 401(k) is deducted before federal taxes, lowering your taxable income today."
+                                "Traditional 401(k) is deducted before Federal & NY taxes, lowering your taxable income today."
                             Contribution401kType.ROTH ->
                                 "Roth 401(k) is deducted after taxes so qualified withdrawals in retirement are tax-free."
                             Contribution401kType.SPLIT ->
@@ -677,11 +930,11 @@ fun DeductionsTab(
             }
         }
 
-        // 5. Backup & Spreadsheet Sync (CSV — Excel & Google Sheets)
+        // 6. Backup & Spreadsheet Sync (CSV — Excel & Google Sheets)
         item {
             SectionCard(title = "Backup & Spreadsheet Sync (CSV)") {
                 Text(
-                    text = "Saves an Excel & Google Sheets-ready CSV with all daily hours, pay rates, taxes, 401(k) deductions, and net pay.",
+                    text = "Saves an Excel & Google Sheets-ready CSV with all daily hours, pay rates, Federal/NY taxes, union dues, 401(k) deductions, and net pay.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -748,10 +1001,7 @@ fun DeductionsTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(
-                        checked = backup.autoBackupOnChange,
-                        onCheckedChange = onToggleAutoBackupOnChange
-                    )
+                    Switch(checked = backup.autoBackupOnChange, onCheckedChange = onToggleAutoBackupOnChange)
                 }
 
                 Spacer(Modifier.height(6.dp))
@@ -773,10 +1023,7 @@ fun DeductionsTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(
-                        checked = backup.dailyBackupEnabled,
-                        onCheckedChange = onToggleDailyBackup
-                    )
+                    Switch(checked = backup.dailyBackupEnabled, onCheckedChange = onToggleDailyBackup)
                 }
 
                 Spacer(Modifier.height(14.dp))
@@ -786,20 +1033,12 @@ fun DeductionsTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Text(
-                            text = "Updating CSV backup...",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("Updating CSV backup...", style = MaterialTheme.typography.bodySmall)
                     }
                 } else {
                     Button(
-                        onClick = {
-                            createBackupDocLauncher.launch(AndroidBackupManager.DEFAULT_BACKUP_FILENAME)
-                        },
+                        onClick = { createBackupDocLauncher.launch(AndroidBackupManager.DEFAULT_BACKUP_FILENAME) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -864,6 +1103,16 @@ fun DeductionsTab(
         }
     }
 
+    if (showAddDeductionDialog) {
+        AddCustomDeductionDialog(
+            onDismiss = { showAddDeductionDialog = false },
+            onAdd = { ded ->
+                onAddCustomDeduction(ded)
+                showAddDeductionDialog = false
+            }
+        )
+    }
+
     if (showPasteDialog) {
         PastePaystubDialog(
             onDismiss = { showPasteDialog = false },
@@ -879,11 +1128,83 @@ fun DeductionsTab(
             result = parsed,
             onGrossChanged = onUpdateScannedGross,
             onDismiss = onDismissScanResult,
-            onApply = { applyRates, usePercentages ->
-                onApplyScanResult(parsed, applyRates, usePercentages)
+            onApply = { applyRates, useProgressive, usePercentages, includeGap ->
+                onApplyScanResult(parsed, applyRates, useProgressive, usePercentages, includeGap)
             }
         )
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddCustomDeductionDialog(
+    onDismiss: () -> Unit,
+    onAdd: (CustomDeduction) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var valueText by remember { mutableStateOf("") }
+    var mode by remember { mutableStateOf(DeductionMode.PERCENTAGE) }
+    var isPreTax by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add Paycheck Deduction") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Deduction Name") },
+                    placeholder = { Text("e.g. Health Insurance, Annuity, Vacation Fund") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TaxInputRow(
+                    label = "Amount",
+                    valueText = valueText,
+                    mode = mode,
+                    onValueChange = { valueText = it },
+                    onModeChange = { mode = it }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Pre-tax deduction", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Check ON for Medical, Dental, Vision, HSA/FSA",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = isPreTax, onCheckedChange = { isPreTax = it })
+                }
+            }
+        },
+        confirmButton = {
+            val numeric = valueText.toDoubleOrNull()
+            Button(
+                enabled = name.isNotBlank() && numeric != null && numeric > 0.0,
+                onClick = {
+                    onAdd(
+                        CustomDeduction(
+                            name = name.trim(),
+                            value = numeric!!,
+                            mode = mode,
+                            isPreTax = isPreTax
+                        )
+                    )
+                }
+            ) {
+                Text("Add Deduction")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -928,7 +1249,7 @@ private fun TaxInputRow(
             onValueChange = onValueChange,
             label = { Text(label) },
             prefix = if (mode == DeductionMode.FIXED_AMOUNT) ({ Text("$") }) else null,
-            suffix = if (mode == DeductionMode.PERCENTAGE) ({ Text("%") }) else ({ Text("/period") }),
+            suffix = if (mode == DeductionMode.PERCENTAGE) ({ Text("%") }) else ({ Text("/chk") }),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.weight(1f)
@@ -963,36 +1284,31 @@ private fun PastePaystubDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Paste text copied from a digital paycheck/PDF, or load a sample paystub to see automatic deduction detection.",
+                    text = "Paste text copied from a digital paycheck/PDF, or load a NY union sample paystub to test full automatic detection.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    placeholder = { Text("Gross Pay 2,707.50\nFederal Income Tax -305.41\nLocal Tax -67.69\nTraditional 401(k) -162.45") },
+                    placeholder = { Text("Gross Pay 1,848.00\nFederal Income Tax -225.80\nNY State Tax -84.10\nUnion Dues -46.20") },
                     minLines = 6,
                     maxLines = 10,
                     modifier = Modifier.fillMaxWidth()
                 )
                 AssistChip(
                     onClick = { text = PaystubParser.SAMPLE_PAYSTUB_TEXT },
-                    label = { Text("Load Sample Paystub") }
+                    label = { Text("Load NY Union Sample Stub") }
                 )
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = text.isNotBlank(),
-                onClick = { onParse(text) }
-            ) {
+            TextButton(enabled = text.isNotBlank(), onClick = { onParse(text) }) {
                 Text("Calculate Deductions", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
 }
@@ -1002,32 +1318,30 @@ private fun ScanReviewDialog(
     result: ParsedPaystubResult,
     onGrossChanged: (Double?) -> Unit,
     onDismiss: () -> Unit,
-    onApply: (applyHourlyRates: Boolean, usePercentages: Boolean) -> Unit
+    onApply: (applyHourlyRates: Boolean, useProgressiveBrackets: Boolean, usePercentages: Boolean, includeGap: Boolean) -> Unit
 ) {
     var grossText by remember(result.rawText) {
         mutableStateOf(result.grossPay?.let { Formatters.decimalInput(it) } ?: "")
     }
-    var applyRates by remember {
-        mutableStateOf(result.regularHourlyRate != null || result.overtimeHourlyRate != null)
-    }
+    var applyRates by remember { mutableStateOf(result.regularHourlyRate != null || result.overtimeHourlyRate != null) }
+    var useProgressiveBrackets by remember { mutableStateOf(true) }
     var usePercentages by remember { mutableStateOf(result.grossPay != null) }
+    var includeGap by remember { mutableStateOf(result.unaccountedDeductionAmount != null) }
     var showRawText by remember { mutableStateOf(false) }
 
     LaunchedEffect(result.grossPay) {
-        if (result.grossPay != null && !usePercentages) {
-            usePercentages = true
-        }
+        if (result.grossPay != null && !usePercentages) usePercentages = true
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Scanned Check Results") },
+        title = { Text("Scanned Paycheck Breakdown") },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 OutlinedTextField(
                     value = grossText,
@@ -1042,6 +1356,14 @@ private fun ScanReviewDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                result.netPay?.let { net ->
+                    Text(
+                        text = "Detected Net Pay on Stub: ${Formatters.currency(net)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
                 if (!result.hasAnyDeductions && result.regularHourlyRate == null) {
                     Text(
                         text = "No deduction lines were recognized automatically. Try a sharper photo of the Taxes & Deductions section or view the scanned text below.",
@@ -1050,46 +1372,63 @@ private fun ScanReviewDialog(
                     )
                 } else {
                     HorizontalDivider()
+                    DetectedLineItem("Federal Tax", result.federalTaxAmount, result.federalTaxPercent)
+                    DetectedLineItem("NY State Tax", result.stateTaxAmount, result.stateTaxPercent)
                     DetectedLineItem(
-                        label = "Federal Tax",
-                        amount = result.federalTaxAmount,
-                        percent = result.federalTaxPercent
-                    )
-                    DetectedLineItem(
-                        label = "Local Tax",
+                        label = result.detectedNyLocalType?.label ?: "Local / NYC Tax",
                         amount = result.localTaxAmount,
                         percent = result.localTaxPercent
                     )
-                    DetectedLineItem(
-                        label = "Traditional 401(k)",
-                        amount = result.traditional401kAmount,
-                        percent = result.traditional401kPercent
-                    )
-                    DetectedLineItem(
-                        label = "Roth 401(k)",
-                        amount = result.roth401kAmount,
-                        percent = result.roth401kPercent
-                    )
-                    if (result.regularHourlyRate != null || result.overtimeHourlyRate != null) {
-                        HorizontalDivider()
-                        result.regularHourlyRate?.let {
-                            Text(
-                                text = "Detected Regular Rate: ${Formatters.currency(it)}/hr",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium
-                            )
+                    if (result.socialSecurityAmount != null || result.medicareAmount != null) {
+                        val ficaSum = (result.socialSecurityAmount ?: 0.0) + (result.medicareAmount ?: 0.0)
+                        DetectedLineItem("FICA (SS + Medicare)", ficaSum, null)
+                    }
+                    if (result.nyPflAmount != null || result.nySdiAmount != null) {
+                        val nyStat = (result.nyPflAmount ?: 0.0) + (result.nySdiAmount ?: 0.0)
+                        DetectedLineItem("NY PFL / SDI", nyStat, null)
+                    }
+                    DetectedLineItem("Union Dues", result.unionDuesAmount, result.unionDuesPercent)
+                    DetectedLineItem("Traditional 401(k)", result.traditional401kAmount, result.traditional401kPercent)
+                    DetectedLineItem("Roth 401(k)", result.roth401kAmount, result.roth401kPercent)
+
+                    result.otherDeductions.forEach { other ->
+                        DetectedLineItem(
+                            label = if (other.isPreTax) "${other.name} (pre-tax)" else other.name,
+                            amount = other.amount,
+                            percent = other.percentOfGross
+                        )
+                    }
+
+                    if (result.unaccountedDeductionAmount != null && result.unaccountedDeductionAmount > 1.50) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = includeGap, onCheckedChange = { includeGap = it })
+                                Text(
+                                    text = "Capture remaining ${Formatters.currency(result.unaccountedDeductionAmount)} " +
+                                        "(${result.unaccountedDeductionPercent?.let { Formatters.percent(it) } ?: ""}) " +
+                                        "as Other Deductions so Net Pay matches your stub",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
                         }
-                        result.overtimeHourlyRate?.let {
-                            Text(
-                                text = "Detected Overtime Rate: ${Formatters.currency(it)}/hr",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = applyRates, onCheckedChange = { applyRates = it })
-                            Text("Also update hourly rates", style = MaterialTheme.typography.bodySmall)
-                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = useProgressiveBrackets, onCheckedChange = { useProgressiveBrackets = it })
+                        Text(
+                            text = "Use 2026 Progressive Federal + NY brackets (auto-scales taxes on overtime)",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1099,9 +1438,23 @@ private fun ScanReviewDialog(
                             onCheckedChange = { usePercentages = it }
                         )
                         Text(
-                            text = "Save Federal & Local taxes as % of pay (recommended)",
+                            text = "Convert Union Dues & deductions to % of gross pay",
                             style = MaterialTheme.typography.bodySmall
                         )
+                    }
+
+                    if (result.regularHourlyRate != null || result.overtimeHourlyRate != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = applyRates, onCheckedChange = { applyRates = it })
+                            Text(
+                                text = "Update hourly rates (" +
+                                    listOfNotNull(
+                                        result.regularHourlyRate?.let { "Reg ${Formatters.currency(it)}/hr" },
+                                        result.overtimeHourlyRate?.let { "OT ${Formatters.currency(it)}/hr" }
+                                    ).joinToString(", ") + ")",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                 }
 
@@ -1126,15 +1479,13 @@ private fun ScanReviewDialog(
         confirmButton = {
             Button(
                 enabled = result.hasAnyDeductions || (applyRates && (result.regularHourlyRate != null || result.overtimeHourlyRate != null)),
-                onClick = { onApply(applyRates, usePercentages) }
+                onClick = { onApply(applyRates, useProgressiveBrackets, usePercentages, includeGap) }
             ) {
-                Text("Auto-Fill Deductions")
+                Text("Auto-Fill All")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
 }
@@ -1152,20 +1503,20 @@ private fun DetectedLineItem(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (amount != null) {
             val pctText = percent?.let { " → ${Formatters.percent(it)}" } ?: ""
             Text(
                 text = "${Formatters.currency(amount)}$pctText",
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
         } else {
             Text(
-                text = "Not found",
+                text = "—",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline
             )

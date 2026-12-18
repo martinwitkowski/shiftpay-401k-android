@@ -20,13 +20,16 @@ import com.shiftpay.timetracker.model.AppStateData
 import com.shiftpay.timetracker.model.BackupSettings
 import com.shiftpay.timetracker.model.Calculator401kSettings
 import com.shiftpay.timetracker.model.Contribution401kType
+import com.shiftpay.timetracker.model.CustomDeduction
 import com.shiftpay.timetracker.model.DeductionMode
 import com.shiftpay.timetracker.model.MAX_SHIFT_DESCRIPTION_LENGTH
+import com.shiftpay.timetracker.model.NyLocalTaxType
 import com.shiftpay.timetracker.model.PayPeriodFilter
 import com.shiftpay.timetracker.model.PaySettings
 import com.shiftpay.timetracker.model.PayrollPeriodSettings
 import com.shiftpay.timetracker.model.RecurringShiftSettings
 import com.shiftpay.timetracker.model.ReminderSettings
+import com.shiftpay.timetracker.model.TaxCalculationMode
 import com.shiftpay.timetracker.model.TimeEntry
 import com.shiftpay.timetracker.notifications.ReminderScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -143,7 +146,12 @@ class ShiftPayViewModel(
             payrollSettings = data.payrollPeriodSettings,
             payrollOffset = payrollOffset
         )
-        val summary = PayCalculator.calculatePeriodSummary(filtered, data.paySettings)
+        val summary = PayCalculator.calculatePeriodSummary(
+            entries = filtered,
+            settings = data.paySettings,
+            payrollSettings = data.payrollPeriodSettings,
+            groupByPayrollPeriods = filter != PayPeriodFilter.PAYROLL_PERIOD
+        )
         val comparison = RetirementCalculator.compareScenarios(data.paySettings, data.calculatorSettings)
 
         _uiState.update { current ->
@@ -545,10 +553,33 @@ class ShiftPayViewModel(
         _uiState.update { it.copy(scannedPaystub = null, scanError = null) }
     }
 
+    fun addCustomDeduction(deduction: CustomDeduction) {
+        val current = _uiState.value.paySettings.customDeductions
+        val updated = _uiState.value.paySettings.copy(customDeductions = current + deduction)
+        persist(
+            paySettings = updated,
+            triggerAutoBackup = true,
+            statusMessage = "Added deduction: ${deduction.name}"
+        )
+    }
+
+    fun removeCustomDeduction(id: String) {
+        val updated = _uiState.value.paySettings.copy(
+            customDeductions = _uiState.value.paySettings.customDeductions.filterNot { it.id == id }
+        )
+        persist(
+            paySettings = updated,
+            triggerAutoBackup = true,
+            statusMessage = "Removed deduction"
+        )
+    }
+
     fun applyScannedPaystub(
         result: ParsedPaystubResult,
         applyHourlyRates: Boolean,
-        usePercentages: Boolean
+        useProgressiveBrackets: Boolean,
+        usePercentages: Boolean,
+        includeUnaccountedGap: Boolean
     ) {
         var updated = _uiState.value.paySettings
 
@@ -573,34 +604,63 @@ class ShiftPayViewModel(
             }
         }
 
-        if (usePercentages) {
-            result.federalTaxPercent?.let { pct ->
-                updated = updated.copy(
-                    federalTaxMode = DeductionMode.PERCENTAGE,
-                    federalTaxValue = pct
-                )
+        // Set tax engine mode (progressive NY + Federal brackets auto-scale with OT!)
+        updated = updated.copy(
+            taxCalculationMode = if (useProgressiveBrackets) {
+                TaxCalculationMode.PROGRESSIVE_NY_FEDERAL
+            } else {
+                TaxCalculationMode.FLAT_CUSTOM
             }
-            result.localTaxPercent?.let { pct ->
-                updated = updated.copy(
-                    localTaxMode = DeductionMode.PERCENTAGE,
-                    localTaxValue = pct
-                )
-            }
-        } else {
-            result.federalTaxAmount?.let { amt ->
-                updated = updated.copy(
-                    federalTaxMode = DeductionMode.FIXED_AMOUNT,
-                    federalTaxValue = amt
-                )
-            }
-            result.localTaxAmount?.let { amt ->
-                updated = updated.copy(
-                    localTaxMode = DeductionMode.FIXED_AMOUNT,
-                    localTaxValue = amt
-                )
+        )
+
+        // Update NY local jurisdiction if NYC/Yonkers/Custom local was spotted on the stub
+        result.detectedNyLocalType?.let { localType ->
+            updated = updated.copy(nyLocalTaxType = localType)
+        } ?: run {
+            // If gross & federal/state were detected cleanly but no local/NYC tax appeared, default to NONE
+            if (result.grossPay != null && result.stateTaxAmount != null && result.localTaxAmount == null) {
+                updated = updated.copy(nyLocalTaxType = NyLocalTaxType.NONE)
             }
         }
 
+        // Enable FICA and NY PFL/SDI automatically if detected on the check
+        if (result.detectedFica) {
+            updated = updated.copy(includeFicaTaxes = true)
+        }
+        if (result.detectedNyStatutory) {
+            updated = updated.copy(includeNyStatutoryTaxes = true)
+        }
+
+        // Store flat rates as well (used immediately in Flat mode, or available if user switches modes)
+        if (usePercentages) {
+            result.federalTaxPercent?.let { pct ->
+                updated = updated.copy(federalTaxMode = DeductionMode.PERCENTAGE, federalTaxValue = pct)
+            }
+            result.stateTaxPercent?.let { pct ->
+                updated = updated.copy(stateTaxMode = DeductionMode.PERCENTAGE, stateTaxValue = pct)
+            }
+            result.localTaxPercent?.let { pct ->
+                updated = updated.copy(localTaxMode = DeductionMode.PERCENTAGE, localTaxValue = pct)
+            }
+            result.unionDuesPercent?.let { pct ->
+                updated = updated.copy(unionDuesMode = DeductionMode.PERCENTAGE, unionDuesValue = pct)
+            }
+        } else {
+            result.federalTaxAmount?.let { amt ->
+                updated = updated.copy(federalTaxMode = DeductionMode.FIXED_AMOUNT, federalTaxValue = amt)
+            }
+            result.stateTaxAmount?.let { amt ->
+                updated = updated.copy(stateTaxMode = DeductionMode.FIXED_AMOUNT, stateTaxValue = amt)
+            }
+            result.localTaxAmount?.let { amt ->
+                updated = updated.copy(localTaxMode = DeductionMode.FIXED_AMOUNT, localTaxValue = amt)
+            }
+            result.unionDuesAmount?.let { amt ->
+                updated = updated.copy(unionDuesMode = DeductionMode.FIXED_AMOUNT, unionDuesValue = amt)
+            }
+        }
+
+        // 401(k) Traditional / Roth / Split
         val tradPct = result.traditional401kPercent
         val rothPct = result.roth401kPercent
         when {
@@ -625,11 +685,39 @@ class ShiftPayViewModel(
             }
         }
 
+        // Auto-populate detected Other Deductions (Health/Medical, Dental, Annuity, Vacation Fund, etc.)
+        val scannedCustoms = mutableListOf<CustomDeduction>()
+        for (other in result.otherDeductions) {
+            val usePct = usePercentages && other.percentOfGross != null
+            scannedCustoms.add(
+                CustomDeduction(
+                    name = other.name,
+                    value = if (usePct) other.percentOfGross!! else other.amount,
+                    mode = if (usePct) DeductionMode.PERCENTAGE else DeductionMode.FIXED_AMOUNT,
+                    isPreTax = other.isPreTax
+                )
+            )
+        }
+        if (includeUnaccountedGap && result.unaccountedDeductionAmount != null && result.unaccountedDeductionAmount > 1.50) {
+            val usePct = usePercentages && result.unaccountedDeductionPercent != null
+            scannedCustoms.add(
+                CustomDeduction(
+                    name = "Other Paycheck Deductions",
+                    value = if (usePct) result.unaccountedDeductionPercent!! else result.unaccountedDeductionAmount,
+                    mode = if (usePct) DeductionMode.PERCENTAGE else DeductionMode.FIXED_AMOUNT,
+                    isPreTax = false
+                )
+            )
+        }
+        if (scannedCustoms.isNotEmpty()) {
+            updated = updated.copy(customDeductions = scannedCustoms)
+        }
+
         _uiState.update { it.copy(scannedPaystub = null, scanError = null) }
         persist(
             paySettings = updated,
             triggerAutoBackup = true,
-            statusMessage = "Applied deductions from scanned check!"
+            statusMessage = "Auto-filled all taxes, union dues & deductions from scanned check!"
         )
     }
 

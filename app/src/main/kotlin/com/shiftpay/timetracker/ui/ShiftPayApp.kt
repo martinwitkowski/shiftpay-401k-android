@@ -186,6 +186,8 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
             AppTab.DEDUCTIONS -> DeductionsTab(
                 uiState = uiState,
                 onUpdatePaySettings = viewModel::updatePaySettings,
+                onAddCustomDeduction = viewModel::addCustomDeduction,
+                onRemoveCustomDeduction = viewModel::removeCustomDeduction,
                 onScanStarted = { viewModel.setScanningInProgress(true) },
                 onScannedTextReady = viewModel::processScannedText,
                 onScanFailed = viewModel::onScanFailed,

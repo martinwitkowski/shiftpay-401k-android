@@ -3,6 +3,7 @@ package com.shiftpay.timetracker.domain
 import com.shiftpay.timetracker.model.Calculator401kSettings
 import com.shiftpay.timetracker.model.DeductionMode
 import com.shiftpay.timetracker.model.PaySettings
+import com.shiftpay.timetracker.model.TaxCalculationMode
 
 data class ScenarioAnnualSummary(
     val traditionalPercent: Double,
@@ -65,15 +66,21 @@ object RetirementCalculator {
         calcSettings: Calculator401kSettings
     ): RetirementComparisonResult {
         val annualGross = estimateAnnualGross(paySettings, calcSettings)
-        val federalMarginalRate = if (paySettings.federalTaxMode == DeductionMode.PERCENTAGE) {
-            paySettings.federalTaxValue.coerceIn(0.0, 100.0) / 100.0
+        val payPeriods = paySettings.payPeriodsPerYear.coerceAtLeast(1)
+        val federalMarginalRate = if (paySettings.taxCalculationMode == TaxCalculationMode.PROGRESSIVE_NY_FEDERAL) {
+            val perPeriodGross = annualGross / payPeriods
+            val fedMarginal = TaxEngine2026.calculateFederalWithholding(perPeriodGross, payPeriods, paySettings.filingStatus).marginalRatePercent / 100.0
+            val nyMarginal = TaxEngine2026.calculateNyStateWithholding(perPeriodGross, payPeriods, paySettings.filingStatus).marginalRatePercent / 100.0
+            (fedMarginal + nyMarginal).coerceIn(0.0, 0.55)
+        } else if (paySettings.federalTaxMode == DeductionMode.PERCENTAGE) {
+            val fed = paySettings.federalTaxValue.coerceIn(0.0, 100.0) / 100.0
+            val state = if (paySettings.stateTaxMode == DeductionMode.PERCENTAGE) paySettings.stateTaxValue.coerceIn(0.0, 100.0) / 100.0 else 0.0
+            (fed + state).coerceIn(0.0, 0.55)
         } else {
-            // Fallback effective estimate when using fixed-dollar tax withholding
-            val annualFed = paySettings.federalTaxValue.coerceAtLeast(0.0) * paySettings.payPeriodsPerYear.coerceAtLeast(1)
+            val annualFed = paySettings.federalTaxValue.coerceAtLeast(0.0) * payPeriods
             if (annualGross > 0.0) (annualFed / annualGross).coerceIn(0.0, 0.5) else 0.12
         }
 
-        val payPeriods = paySettings.payPeriodsPerYear.coerceAtLeast(1)
         val matchCapPercent = calcSettings.employerMatchPercent.coerceIn(0.0, 100.0)
 
         val currentScenario = buildAnnualSummary(

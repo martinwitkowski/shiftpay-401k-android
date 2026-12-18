@@ -38,10 +38,8 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
@@ -55,27 +53,23 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shiftpay.timetracker.domain.PayCalculator
 import com.shiftpay.timetracker.domain.PayrollPeriodCalculator
@@ -84,12 +78,12 @@ import com.shiftpay.timetracker.domain.PeriodPaySummary
 import com.shiftpay.timetracker.model.MAX_SHIFT_DESCRIPTION_LENGTH
 import com.shiftpay.timetracker.model.PayPeriodFilter
 import com.shiftpay.timetracker.model.PaySettings
-import com.shiftpay.timetracker.model.PayrollCycleType
 import com.shiftpay.timetracker.model.PayrollPeriodSettings
 import com.shiftpay.timetracker.model.RecurringShiftSettings
 import com.shiftpay.timetracker.model.TimeEntry
 import com.shiftpay.timetracker.ui.Formatters
 import com.shiftpay.timetracker.ui.ShiftPayUiState
+import com.shiftpay.timetracker.ui.components.TimePickerDialogWrapper
 import com.shiftpay.timetracker.ui.theme.NegativeRed
 import com.shiftpay.timetracker.ui.theme.NegativeRedDark
 import com.shiftpay.timetracker.ui.theme.OvertimeAmber
@@ -105,8 +99,6 @@ fun TimeTrackerTab(
     onSelectFilter: (PayPeriodFilter) -> Unit,
     onStepPayrollPeriod: (Int) -> Unit,
     onResetPayrollToCurrent: () -> Unit,
-    onUpdatePayrollSettings: ((PayrollPeriodSettings) -> PayrollPeriodSettings) -> Unit,
-    onUpdateRecurringSettings: (Boolean, (RecurringShiftSettings) -> RecurringShiftSettings) -> Unit,
     onFillRecurringForPayroll: () -> Unit,
     onSaveEntry: (TimeEntry) -> Unit,
     onUpdateEntryDescription: (String, String) -> Unit,
@@ -117,8 +109,6 @@ fun TimeTrackerTab(
     var editingEntry by remember { mutableStateOf<TimeEntry?>(null) }
     var pendingDelete by remember { mutableStateOf<TimeEntry?>(null) }
     var quickNoteEntry by remember { mutableStateOf<TimeEntry?>(null) }
-    var showPayrollDialog by remember { mutableStateOf(false) }
-    var showRecurringDialog by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -126,42 +116,33 @@ fun TimeTrackerTab(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Period Filter Chips + Quick Schedule Setup
+            // 1. Period Filter Chips
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(PayPeriodFilter.entries) { filter ->
                         FilterChip(
                             selected = uiState.selectedFilter == filter,
                             onClick = { onSelectFilter(filter) },
-                            label = { Text(filter.label) }
+                            label = { Text(filter.label, maxLines = 1, softWrap = false) }
                         )
                     }
                 }
             }
 
-            // 2. Payroll Period Navigator & Recurring Shifts Quick Strip
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (uiState.selectedFilter == PayPeriodFilter.PAYROLL_PERIOD) {
-                        PayrollPeriodBar(
-                            window = uiState.activePayrollWindow,
-                            payrollOffset = uiState.payrollOffset,
-                            onPrevious = { onStepPayrollPeriod(-1) },
-                            onNext = { onStepPayrollPeriod(1) },
-                            onResetCurrent = onResetPayrollToCurrent,
-                            onConfigurePayroll = { showPayrollDialog = true }
-                        )
-                    }
-
-                    RecurringQuickStrip(
-                        recurring = uiState.recurringShiftSettings,
-                        onConfigure = { showRecurringDialog = true },
-                        onFillThisPayroll = onFillRecurringForPayroll
+            // 2. Payroll Period Navigator (when viewing Payroll Period)
+            if (uiState.selectedFilter == PayPeriodFilter.PAYROLL_PERIOD) {
+                item {
+                    PayrollPeriodBar(
+                        window = uiState.activePayrollWindow,
+                        payrollOffset = uiState.payrollOffset,
+                        onPrevious = { onStepPayrollPeriod(-1) },
+                        onNext = { onStepPayrollPeriod(1) },
+                        onResetCurrent = onResetPayrollToCurrent
                     )
                 }
             }
 
-            // 3. Paycheck Summary Hero Card
+            // 3. Paycheck Summary Hero Card (Gross Pay & Net Take-Home formatted with zero wrapping!)
             item {
                 val periodHeader = if (uiState.selectedFilter == PayPeriodFilter.PAYROLL_PERIOD) {
                     when {
@@ -199,7 +180,9 @@ fun TimeTrackerTab(
                     Text(
                         text = "${uiState.filteredEntries.size} ${if (uiState.filteredEntries.size == 1) "shift" else "shifts"}",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -250,7 +233,7 @@ fun TimeTrackerTab(
             ) {
                 Icon(Icons.Default.Add, contentDescription = "Log day")
                 Spacer(Modifier.width(6.dp))
-                Text("Log Day", fontWeight = FontWeight.SemiBold)
+                Text("Log Day", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -276,28 +259,6 @@ fun TimeTrackerTab(
             onSave = { desc ->
                 onUpdateEntryDescription(entry.id, desc)
                 quickNoteEntry = null
-            }
-        )
-    }
-
-    if (showPayrollDialog) {
-        PayrollSettingsDialog(
-            initial = uiState.payrollPeriodSettings,
-            onDismiss = { showPayrollDialog = false },
-            onSave = { updated ->
-                onUpdatePayrollSettings { updated }
-                showPayrollDialog = false
-            }
-        )
-    }
-
-    if (showRecurringDialog) {
-        RecurringShiftSettingsDialog(
-            initial = uiState.recurringShiftSettings,
-            onDismiss = { showRecurringDialog = false },
-            onSave = { updated ->
-                onUpdateRecurringSettings(true) { updated }
-                showRecurringDialog = false
             }
         )
     }
@@ -338,8 +299,7 @@ private fun PayrollPeriodBar(
     payrollOffset: Int,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    onResetCurrent: () -> Unit,
-    onConfigurePayroll: () -> Unit
+    onResetCurrent: () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -350,7 +310,7 @@ private fun PayrollPeriodBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onPrevious) {
@@ -367,107 +327,25 @@ private fun PayrollPeriodBar(
                     text = Formatters.formatPayrollRange(window),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = if (payrollOffset == 0) {
-                        "Current Payroll · Tap gear to edit cutoff"
+                        "Current Payroll (change dates in Settings)"
                     } else {
                         "Tap here to jump back to current payroll"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
             IconButton(onClick = onNext) {
                 Icon(Icons.Default.ChevronRight, contentDescription = "Next payroll")
-            }
-
-            IconButton(onClick = onConfigurePayroll) {
-                Icon(
-                    Icons.Default.Tune,
-                    contentDescription = "Configure payroll start & end",
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RecurringQuickStrip(
-    recurring: RecurringShiftSettings,
-    onConfigure: () -> Unit,
-    onFillThisPayroll: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (recurring.enabled) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onConfigure)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    Icons.Default.Repeat,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = if (recurring.enabled) {
-                            val daysSummary = formatDaysSummary(recurring.daysOfWeek)
-                            "Auto-Shift ON: $daysSummary · ${Formatters.hours(recurring.straightHours)}/day"
-                        } else {
-                            "Set Up Recurring Weekly Shifts"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (recurring.enabled) {
-                            "Auto-logs daily · Tap to edit days or hours"
-                        } else {
-                            "e.g. Mon–Fri, 7 hrs automatically logged"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            if (recurring.enabled) {
-                TextButton(
-                    onClick = onFillThisPayroll,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text("Fill Week", fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Text(
-                    text = "Setup",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
             }
         }
     }
@@ -491,49 +369,86 @@ private fun PaySummaryHeroCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
+            // Full-width Take-Home hero row so large dollar figures never wrap
+            Text(
+                text = "Estimated Take-Home ($periodLabel)",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = Formatters.currency(summary.netPay),
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            // Spacious 2-column Gross Pay & Total Deductions tiles (never collides with Net Pay!)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column {
-                    Text(
-                        text = "Estimated Take-Home ($periodLabel)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = Formatters.currency(summary.netPay),
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.End
-                    ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                         Text(
                             text = "Gross Pay",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1
                         )
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             text = Formatters.currency(summary.grossPay),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(
+                            text = "Total Deductions",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "-${Formatters.currency(summary.totalDeductions)}",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = negativeColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
 
+            // Straight vs Overtime tiles
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -548,7 +463,7 @@ private fun PaySummaryHeroCard(
                     title = "Overtime (${Formatters.hours(summary.totalOvertimeHours)})",
                     value = Formatters.currency(summary.overtimePay),
                     subtitle = "${Formatters.currency(settings.effectiveOvertimeRate)}/hr" +
-                        if (!settings.useCustomOvertimeRate) " (${Formatters.decimalInput(settings.overtimeMultiplier)}x)" else " (Custom)",
+                        if (!settings.useCustomOvertimeRate) " (${Formatters.decimalInput(settings.overtimeMultiplier)}x)" else "",
                     accentColor = OvertimeAmber,
                     modifier = Modifier.weight(1f)
                 )
@@ -560,24 +475,27 @@ private fun PaySummaryHeroCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp),
+                    .clickable { showDeductionBreakdown = !showDeductionBreakdown }
+                    .padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "Deductions Breakdown",
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = { showDeductionBreakdown = !showDeductionBreakdown }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "-${Formatters.currency(summary.totalDeductions)}",
-                        color = negativeColor,
-                        fontWeight = FontWeight.SemiBold
+                        text = if (showDeductionBreakdown) "Hide" else "Show",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Icon(
                         imageVector = if (showDeductionBreakdown) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -633,7 +551,7 @@ private fun PaySummaryHeroCard(
                     if (summary.localTaxAmount > 0.0) {
                         BreakdownRow(
                             label = if (summary.usedProgressiveBrackets) {
-                                "Local Tax (${settings.nyLocalTaxType.label})"
+                                "Local (${settings.nyLocalTaxType.label})"
                             } else {
                                 "Local Tax"
                             },
@@ -644,7 +562,7 @@ private fun PaySummaryHeroCard(
                     val ficaTotal = summary.socialSecurityAmount + summary.medicareAmount
                     if (ficaTotal > 0.0) {
                         BreakdownRow(
-                            label = "Social Security & Medicare (FICA)",
+                            label = "Social Security & Medicare",
                             amount = "-${Formatters.currency(ficaTotal)}",
                             amountColor = negativeColor
                         )
@@ -698,7 +616,7 @@ private fun MetricTile(
     value: String,
     subtitle: String,
     modifier: Modifier = Modifier,
-    accentColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary
+    accentColor: Color = MaterialTheme.colorScheme.primary
 ) {
     Column(
         modifier = modifier
@@ -709,19 +627,26 @@ private fun MetricTile(
         Text(
             text = title,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.height(2.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = accentColor
+            color = accentColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = subtitle,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -730,22 +655,28 @@ private fun MetricTile(
 private fun BreakdownRow(
     label: String,
     amount: String,
-    amountColor: androidx.compose.ui.graphics.Color
+    amountColor: Color
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
         Text(
             text = amount,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
-            color = amountColor
+            color = amountColor,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -779,14 +710,17 @@ private fun TimeEntryCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = Formatters.formatDateDisplay(entry.dateIso),
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (entry.isAutoGenerated) {
                             Spacer(Modifier.width(6.dp))
@@ -798,6 +732,8 @@ private fun TimeEntryCard(
                                     text = "Auto",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -818,6 +754,8 @@ private fun TimeEntryCard(
                                 text = "Straight ${Formatters.hours(entry.straightHours)}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -830,6 +768,8 @@ private fun TimeEntryCard(
                                     text = "OT ${Formatters.hours(entry.overtimeHours)}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -843,6 +783,8 @@ private fun TimeEntryCard(
                                     text = "Ended ${Formatters.formatMinutesOfDay(entry.shiftEndTimeMinutes)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                 )
                             }
@@ -856,6 +798,8 @@ private fun TimeEntryCard(
                                     text = "After cutoff → Next payroll",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                 )
                             }
@@ -869,6 +813,8 @@ private fun TimeEntryCard(
                                     text = "Custom Rate",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                 )
                             }
@@ -881,12 +827,15 @@ private fun TimeEntryCard(
                         text = Formatters.currency(breakdown.grossPay),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Text(
                         text = "gross",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                     Row {
                         IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
@@ -998,7 +947,7 @@ private fun EmptyLogCard(
                     OutlinedButton(onClick = onFillRecurring) {
                         Icon(Icons.Default.Repeat, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Fill Recurring")
+                        Text("Fill Week")
                     }
                 }
             }
@@ -1029,31 +978,23 @@ private fun QuickDescriptionDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { input ->
-                        if (input.length <= MAX_SHIFT_DESCRIPTION_LENGTH) {
-                            description = input
-                        } else {
-                            description = input.take(MAX_SHIFT_DESCRIPTION_LENGTH)
-                        }
-                    },
-                    label = { Text("What did you work on?") },
-                    placeholder = { Text("Write a quick summary of what you did this shift...") },
-                    minLines = 3,
-                    maxLines = 6,
-                    supportingText = {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            Text("${description.length} / $MAX_SHIFT_DESCRIPTION_LENGTH")
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            OutlinedTextField(
+                value = description,
+                onValueChange = { input -> description = input.take(MAX_SHIFT_DESCRIPTION_LENGTH) },
+                label = { Text("What did you work on?") },
+                placeholder = { Text("Write a quick summary of what you did this shift...") },
+                minLines = 3,
+                maxLines = 6,
+                supportingText = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Text("${description.length} / $MAX_SHIFT_DESCRIPTION_LENGTH")
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
         },
         confirmButton = {
             TextButton(onClick = { onSave(description) }) {
@@ -1061,14 +1002,12 @@ private fun QuickDescriptionDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun TimeEntryEditorDialog(
     initialEntry: TimeEntry?,
@@ -1103,9 +1042,7 @@ private fun TimeEntryEditorDialog(
         )
     }
     var endTimeMinutes by remember {
-        mutableStateOf(
-            initialEntry?.shiftEndTimeMinutes ?: payrollSettings.cutoffMinutesOfDay
-        )
+        mutableStateOf(initialEntry?.shiftEndTimeMinutes ?: payrollSettings.cutoffMinutesOfDay)
     }
     var assignNextPayroll by remember {
         mutableStateOf(initialEntry?.assignToNextPayroll ?: false)
@@ -1114,14 +1051,10 @@ private fun TimeEntryEditorDialog(
         mutableStateOf(initialEntry?.customRegularRate != null || initialEntry?.customOvertimeRate != null)
     }
     var customRegRateText by remember {
-        mutableStateOf(
-            Formatters.decimalInput(initialEntry?.customRegularRate ?: settings.regularHourlyRate)
-        )
+        mutableStateOf(Formatters.decimalInput(initialEntry?.customRegularRate ?: settings.regularHourlyRate))
     }
     var customOtRateText by remember {
-        mutableStateOf(
-            Formatters.decimalInput(initialEntry?.customOvertimeRate ?: settings.effectiveOvertimeRate)
-        )
+        mutableStateOf(Formatters.decimalInput(initialEntry?.customOvertimeRate ?: settings.effectiveOvertimeRate))
     }
     var notes by remember {
         mutableStateOf((initialEntry?.notes ?: "").take(MAX_SHIFT_DESCRIPTION_LENGTH))
@@ -1139,9 +1072,7 @@ private fun TimeEntryEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(if (initialEntry == null) "Log Daily Shift" else "Edit Daily Shift")
-        },
+        title = { Text(if (initialEntry == null) "Log Daily Shift" else "Edit Daily Shift") },
         text = {
             Column(
                 modifier = Modifier
@@ -1149,7 +1080,6 @@ private fun TimeEntryEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Date switcher
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1166,15 +1096,12 @@ private fun TimeEntryEditorDialog(
                             Icon(Icons.Default.ChevronLeft, contentDescription = "Previous day")
                         }
                         TextButton(onClick = { showDatePicker = true }) {
-                            Icon(
-                                Icons.Default.CalendarToday,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = Formatters.formatDateDisplay(selectedDate.toString()),
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
                             )
                         }
                         IconButton(onClick = { selectedDate = selectedDate.plusDays(1) }) {
@@ -1183,7 +1110,6 @@ private fun TimeEntryEditorDialog(
                     }
                 }
 
-                // Cutoff day helper (e.g. Wednesday 2:00 PM)
                 AnimatedVisibility(visible = isCutoffDay) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -1206,7 +1132,7 @@ private fun TimeEntryEditorDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Shift ended at: ${Formatters.formatMinutesOfDay(endTimeMinutes)}",
+                                    text = "Ended at: ${Formatters.formatMinutesOfDay(endTimeMinutes)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
@@ -1241,7 +1167,6 @@ private fun TimeEntryEditorDialog(
                     }
                 }
 
-                // Straight hours + quick chips
                 OutlinedTextField(
                     value = straightText,
                     onValueChange = { straightText = it },
@@ -1251,16 +1176,12 @@ private fun TimeEntryEditorDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("7", "8", "10", "12").forEach { preset ->
-                        AssistChip(
-                            onClick = { straightText = preset },
-                            label = { Text("${preset}h") }
-                        )
+                        AssistChip(onClick = { straightText = preset }, label = { Text("${preset}h") })
                     }
                 }
 
-                // Overtime hours + quick chips
                 OutlinedTextField(
                     value = overtimeText,
                     onValueChange = { overtimeText = it },
@@ -1270,37 +1191,26 @@ private fun TimeEntryEditorDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("0", "1.5", "2", "4").forEach { preset ->
-                        AssistChip(
-                            onClick = { overtimeText = preset },
-                            label = { Text("${preset}h OT") }
-                        )
+                        AssistChip(onClick = { overtimeText = preset }, label = { Text("${preset}h OT") })
                     }
                 }
 
-                // Optional per-day rate override
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        Text("Custom rates for this day", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                         Text(
-                            text = "Custom rates for this day",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "Default: ${Formatters.currency(settings.regularHourlyRate)} reg / ${Formatters.currency(settings.effectiveOvertimeRate)} OT",
+                            text = "Default: ${Formatters.currency(settings.regularHourlyRate)} / ${Formatters.currency(settings.effectiveOvertimeRate)} OT",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(
-                        checked = overrideRates,
-                        onCheckedChange = { overrideRates = it }
-                    )
+                    Switch(checked = overrideRates, onCheckedChange = { overrideRates = it })
                 }
 
                 AnimatedVisibility(visible = overrideRates) {
@@ -1329,12 +1239,9 @@ private fun TimeEntryEditorDialog(
                     }
                 }
 
-                // Work Description (max 250 chars)
                 OutlinedTextField(
                     value = notes,
-                    onValueChange = { input ->
-                        notes = input.take(MAX_SHIFT_DESCRIPTION_LENGTH)
-                    },
+                    onValueChange = { input -> notes = input.take(MAX_SHIFT_DESCRIPTION_LENGTH) },
                     label = { Text("Shift Description / Notes") },
                     placeholder = { Text("What did you work on today?") },
                     minLines = 2,
@@ -1371,7 +1278,9 @@ private fun TimeEntryEditorDialog(
                             text = Formatters.currency(previewGross),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1397,14 +1306,10 @@ private fun TimeEntryEditorDialog(
                     )
                     onConfirm(saved)
                 }
-            ) {
-                Text("Save", fontWeight = FontWeight.Bold)
-            }
+            ) { Text("Save", fontWeight = FontWeight.Bold) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
 
@@ -1419,18 +1324,12 @@ private fun TimeEntryEditorDialog(
                         selectedDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
                     }
                     showDatePicker = false
-                }) {
-                    Text("OK")
-                }
+                }) { Text("OK") }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
             }
-        ) {
-            DatePicker(state = pickerState)
-        }
+        ) { DatePicker(state = pickerState) }
     }
 
     if (showEndTimePicker) {
@@ -1446,483 +1345,4 @@ private fun TimeEntryEditorDialog(
             }
         )
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun PayrollSettingsDialog(
-    initial: PayrollPeriodSettings,
-    onDismiss: () -> Unit,
-    onSave: (PayrollPeriodSettings) -> Unit
-) {
-    var cycleType by remember { mutableStateOf(initial.cycleType) }
-    var endDayOfWeek by remember { mutableIntStateOf(initial.endDayOfWeek) }
-    var cutoffHour by remember { mutableIntStateOf(initial.cutoffHour) }
-    var cutoffMinute by remember { mutableIntStateOf(initial.cutoffMinute) }
-    var customStartDate by remember {
-        mutableStateOf(
-            initial.customStartDateIso?.let { PayCalculator.parseDateOrNull(it) } ?: LocalDate.now().minusDays(6)
-        )
-    }
-    var customEndDate by remember {
-        mutableStateOf(
-            initial.customEndDateIso?.let { PayCalculator.parseDateOrNull(it) } ?: LocalDate.now()
-        )
-    }
-    var biWeeklyAnchor by remember {
-        mutableStateOf(
-            initial.biWeeklyAnchorEndDateIso?.let { PayCalculator.parseDateOrNull(it) }
-                ?: PayrollPeriodCalculator.resolveWindow(initial.copy(cycleType = PayrollCycleType.WEEKLY)).endDateTime.toLocalDate()
-        )
-    }
-
-    var showCutoffTimePicker by remember { mutableStateOf(false) }
-    var pickingDateTarget by remember { mutableStateOf<String?>(null) }
-
-    val draft = PayrollPeriodSettings(
-        cycleType = cycleType,
-        endDayOfWeek = endDayOfWeek,
-        cutoffHour = cutoffHour,
-        cutoffMinute = cutoffMinute,
-        biWeeklyAnchorEndDateIso = if (cycleType == PayrollCycleType.BI_WEEKLY) biWeeklyAnchor.toString() else null,
-        customStartDateIso = if (cycleType == PayrollCycleType.CUSTOM_RANGE) customStartDate.toString() else null,
-        customEndDateIso = if (cycleType == PayrollCycleType.CUSTOM_RANGE) customEndDate.toString() else null
-    )
-    val previewWindow = remember(draft) { PayrollPeriodCalculator.resolveWindow(draft) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Payroll Start & End Schedule") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                val cycles = listOf(
-                    PayrollCycleType.WEEKLY to "Weekly",
-                    PayrollCycleType.BI_WEEKLY to "Bi-Weekly",
-                    PayrollCycleType.CUSTOM_RANGE to "Custom"
-                )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    cycles.forEachIndexed { idx, (type, label) ->
-                        SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(idx, cycles.size),
-                            selected = cycleType == type,
-                            onClick = { cycleType = type },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-
-                if (cycleType != PayrollCycleType.CUSTOM_RANGE) {
-                    Text(
-                        text = "Payroll Ends On (Cutoff Day)",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        (1..7).forEach { dayVal ->
-                            FilterChip(
-                                selected = endDayOfWeek == dayVal,
-                                onClick = { endDayOfWeek = dayVal },
-                                label = { Text(Formatters.dayOfWeekShort(dayVal)) }
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "Cutoff Time",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "Hours after this time roll into next payroll",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(onClick = { showCutoffTimePicker = true }) {
-                            Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(Formatters.formatTimeOfDay(cutoffHour, cutoffMinute))
-                        }
-                    }
-
-                    if (cycleType == PayrollCycleType.BI_WEEKLY) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Pay Period End Date", style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = { pickingDateTarget = "biweekly" }) {
-                                Text(Formatters.formatDateDisplay(biWeeklyAnchor.toString(), short = true))
-                            }
-                        }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Payroll Starts", style = MaterialTheme.typography.bodyMedium)
-                        OutlinedButton(onClick = { pickingDateTarget = "start" }) {
-                            Text(Formatters.formatDateDisplay(customStartDate.toString(), short = true))
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Payroll Ends", style = MaterialTheme.typography.bodyMedium)
-                        OutlinedButton(onClick = { pickingDateTarget = "end" }) {
-                            Text(Formatters.formatDateDisplay(customEndDate.toString(), short = true))
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("End Day Cutoff Time", style = MaterialTheme.typography.bodyMedium)
-                        OutlinedButton(onClick = { showCutoffTimePicker = true }) {
-                            Text(Formatters.formatTimeOfDay(cutoffHour, cutoffMinute))
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "Active Payroll Window",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = Formatters.formatPayrollRange(previewWindow),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        if (cycleType != PayrollCycleType.CUSTOM_RANGE) {
-                            Text(
-                                text = "Ends every ${Formatters.dayOfWeekFull(endDayOfWeek)} at ${Formatters.formatTimeOfDay(cutoffHour, cutoffMinute)}. Anything after goes to the next payroll.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onSave(draft) }) {
-                Text("Save Schedule")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
-
-    if (showCutoffTimePicker) {
-        TimePickerDialogWrapper(
-            initialHour = cutoffHour,
-            initialMinute = cutoffMinute,
-            title = "Payroll Cutoff Time",
-            onDismiss = { showCutoffTimePicker = false },
-            onConfirm = { h, m ->
-                cutoffHour = h
-                cutoffMinute = m
-                showCutoffTimePicker = false
-            }
-        )
-    }
-
-    pickingDateTarget?.let { target ->
-        val initialDate = when (target) {
-            "start" -> customStartDate
-            "end" -> customEndDate
-            else -> biWeeklyAnchor
-        }
-        val pickerState = rememberDatePickerState(
-            initialSelectedDateMillis = initialDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        )
-        DatePickerDialog(
-            onDismissRequest = { pickingDateTarget = null },
-            confirmButton = {
-                TextButton(onClick = {
-                    pickerState.selectedDateMillis?.let { millis ->
-                        val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
-                        when (target) {
-                            "start" -> customStartDate = picked
-                            "end" -> customEndDate = picked
-                            "biweekly" -> {
-                                biWeeklyAnchor = picked
-                                endDayOfWeek = picked.dayOfWeek.value
-                            }
-                        }
-                    }
-                    pickingDateTarget = null
-                }) {
-                    Text("OK")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pickingDateTarget = null }) {
-                    Text("Cancel")
-                }
-            }
-        ) {
-            DatePicker(state = pickerState)
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun RecurringShiftSettingsDialog(
-    initial: RecurringShiftSettings,
-    onDismiss: () -> Unit,
-    onSave: (RecurringShiftSettings) -> Unit
-) {
-    var enabled by remember { mutableStateOf(initial.enabled) }
-    var selectedDays by remember { mutableStateOf(initial.daysOfWeek) }
-    var straightText by remember { mutableStateOf(Formatters.decimalInput(initial.straightHours)) }
-    var overtimeText by remember { mutableStateOf(Formatters.decimalInput(initial.overtimeHours)) }
-    var defaultEndMins by remember { mutableIntStateOf(initial.defaultEndTimeMinutes) }
-    var defaultDesc by remember { mutableStateOf(initial.defaultDescription.take(MAX_SHIFT_DESCRIPTION_LENGTH)) }
-    var showEndTimePicker by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Recurring Weekly Shifts") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Auto-log my regular shifts",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Automatically adds your shift each scheduled workday",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(checked = enabled, onCheckedChange = { enabled = it })
-                }
-
-                Text(
-                    text = "Work Days",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    (1..7).forEach { dayVal ->
-                        val isSelected = dayVal in selectedDays
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = {
-                                selectedDays = if (isSelected) selectedDays - dayVal else selectedDays + dayVal
-                            },
-                            label = { Text(Formatters.dayOfWeekShort(dayVal)) }
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = straightText,
-                        onValueChange = { straightText = it },
-                        label = { Text("Straight hrs") },
-                        suffix = { Text("h") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = overtimeText,
-                        onValueChange = { overtimeText = it },
-                        label = { Text("Default OT") },
-                        suffix = { Text("h") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("7", "8", "10").forEach { preset ->
-                        AssistChip(
-                            onClick = { straightText = preset },
-                            label = { Text("${preset}h/day") }
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Default Shift End Time", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                        Text(
-                            "Used on cutoff days (e.g. Wed 2:00 PM)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    OutlinedButton(onClick = { showEndTimePicker = true }) {
-                        Text(Formatters.formatMinutesOfDay(defaultEndMins))
-                    }
-                }
-
-                OutlinedTextField(
-                    value = defaultDesc,
-                    onValueChange = { defaultDesc = it.take(MAX_SHIFT_DESCRIPTION_LENGTH) },
-                    label = { Text("Default Description (optional)") },
-                    placeholder = { Text("Leave blank to fill in each day") },
-                    minLines = 2,
-                    maxLines = 4,
-                    supportingText = {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            Text("${defaultDesc.length} / $MAX_SHIFT_DESCRIPTION_LENGTH")
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Text(
-                    text = "Tip: You can always edit any auto-logged day (to add overtime or write notes) or delete a day off — deleted days won't be re-added.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val updated = initial.copy(
-                        enabled = enabled,
-                        daysOfWeek = selectedDays.ifEmpty { setOf(1, 2, 3, 4, 5) },
-                        straightHours = straightText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 7.0,
-                        overtimeHours = overtimeText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-                        defaultEndTimeMinutes = defaultEndMins,
-                        defaultDescription = defaultDesc.trim().take(MAX_SHIFT_DESCRIPTION_LENGTH),
-                        startDateIso = initial.startDateIso ?: LocalDate.now().toString()
-                    )
-                    onSave(updated)
-                }
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
-
-    if (showEndTimePicker) {
-        TimePickerDialogWrapper(
-            initialHour = defaultEndMins / 60,
-            initialMinute = defaultEndMins % 60,
-            title = "Default Shift End Time",
-            onDismiss = { showEndTimePicker = false },
-            onConfirm = { h, m ->
-                defaultEndMins = h * 60 + m
-                showEndTimePicker = false
-            }
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun TimePickerDialogWrapper(
-    initialHour: Int,
-    initialMinute: Int,
-    title: String,
-    onDismiss: () -> Unit,
-    onConfirm: (Int, Int) -> Unit
-) {
-    val state = rememberTimePickerState(
-        initialHour = initialHour.coerceIn(0, 23),
-        initialMinute = initialMinute.coerceIn(0, 59),
-        is24Hour = false
-    )
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                TimePicker(state = state)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(state.hour, state.minute) }) {
-                Text("OK", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
-}
-
-private fun formatDaysSummary(days: Set<Int>): String {
-    val sorted = days.sorted()
-    if (sorted == listOf(1, 2, 3, 4, 5)) return "Mon–Fri"
-    if (sorted == listOf(1, 2, 3, 4, 5, 6)) return "Mon–Sat"
-    if (sorted == listOf(1, 2, 3, 4, 5, 6, 7)) return "Daily"
-    return sorted.joinToString(", ") { Formatters.dayOfWeekShort(it) }
 }

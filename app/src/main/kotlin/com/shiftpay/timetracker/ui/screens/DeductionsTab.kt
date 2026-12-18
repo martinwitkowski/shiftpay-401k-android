@@ -31,14 +31,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -71,9 +77,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -86,10 +94,18 @@ import com.shiftpay.timetracker.model.DeductionMode
 import com.shiftpay.timetracker.model.FilingStatus
 import com.shiftpay.timetracker.model.NyLocalTaxType
 import com.shiftpay.timetracker.model.PaySettings
+import com.shiftpay.timetracker.model.PayrollCycleType
+import com.shiftpay.timetracker.model.PayrollPeriodSettings
+import com.shiftpay.timetracker.model.RecurringShiftSettings
+import com.shiftpay.timetracker.model.ReminderSettings
 import com.shiftpay.timetracker.model.TaxCalculationMode
 import com.shiftpay.timetracker.scanner.CheckTextRecognizer
 import com.shiftpay.timetracker.ui.Formatters
 import com.shiftpay.timetracker.ui.ShiftPayUiState
+import com.shiftpay.timetracker.ui.components.PayrollSettingsDialog
+import com.shiftpay.timetracker.ui.components.RecurringShiftSettingsDialog
+import com.shiftpay.timetracker.ui.components.ReminderSettingsDialog
+import com.shiftpay.timetracker.ui.components.formatDaysSummary
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -100,6 +116,11 @@ fun DeductionsTab(
     onUpdatePaySettings: ((PaySettings) -> PaySettings) -> Unit,
     onUpsertCustomDeduction: (CustomDeduction) -> Unit,
     onRemoveCustomDeduction: (String) -> Unit,
+    onUpdatePayrollSettings: ((PayrollPeriodSettings) -> PayrollPeriodSettings) -> Unit,
+    onUpdateRecurringSettings: (Boolean, (RecurringShiftSettings) -> RecurringShiftSettings) -> Unit,
+    onFillRecurringForPayroll: () -> Unit,
+    onUpdateReminderSettings: ((ReminderSettings) -> ReminderSettings) -> Unit,
+    onSendTestReminder: () -> Unit,
     onScanStarted: () -> Unit,
     onScannedTextReady: (String) -> Unit,
     onScanFailed: (String) -> Unit,
@@ -117,33 +138,41 @@ fun DeductionsTab(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = uiState.paySettings
+    val payroll = uiState.payrollPeriodSettings
+    val recurring = uiState.recurringShiftSettings
+    val reminder = uiState.reminderSettings
     val backup = uiState.backupSettings
 
     var showPasteDialog by remember { mutableStateOf(false) }
     var showDeductionDialog by remember { mutableStateOf(false) }
     var editingDeduction by remember { mutableStateOf<CustomDeduction?>(null) }
+    var showPayrollDialog by remember { mutableStateOf(false) }
+    var showRecurringDialog by remember { mutableStateOf(false) }
+    var showReminderDialog by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    // Collapsible sections so Settings stays clean & easy to navigate
+    var expandRates by remember { mutableStateOf(false) }
+    var expandTaxes by remember { mutableStateOf(false) }
+    var expandUnionAndOther by remember { mutableStateOf(false) }
+    var expand401k by remember { mutableStateOf(false) }
+    var expandSchedule by remember { mutableStateOf(true) }
+    var expandBackup by remember { mutableStateOf(false) }
 
     val createBackupDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
-    ) { uri ->
-        if (uri != null) onLinkBackupFile(uri)
-    }
+    ) { uri -> if (uri != null) onLinkBackupFile(uri) }
 
     val importCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) onImportCsvBackup(uri)
-    }
+    ) { uri -> if (uri != null) onImportCsvBackup(uri) }
 
     fun scanImageUri(uri: Uri) {
         onScanStarted()
         scope.launch {
             runCatching { CheckTextRecognizer.recognizeTextFromUri(context, uri) }
                 .onSuccess { text -> onScannedTextReady(text) }
-                .onFailure { err ->
-                    onScanFailed(err.localizedMessage ?: "Failed to read check image.")
-                }
+                .onFailure { err -> onScanFailed(err.localizedMessage ?: "Failed to read check image.") }
         }
     }
 
@@ -169,9 +198,7 @@ fun DeductionsTab(
 
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) scanImageUri(uri)
-    }
+    ) { uri -> if (uri != null) scanImageUri(uri) }
 
     var regRateText by remember { mutableStateOf(Formatters.decimalInput(settings.regularHourlyRate)) }
     var otMultText by remember { mutableStateOf(Formatters.decimalInput(settings.overtimeMultiplier)) }
@@ -214,9 +241,9 @@ fun DeductionsTab(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Check / Paystub Scanner Card
+        // 1. Scan Paycheck / Paystub Hero Card
         item {
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -240,7 +267,7 @@ fun DeductionsTab(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
-                                text = "Auto-detects Federal, NY/NYC taxes, FICA, Union Dues, 401(k) & benefits",
+                                text = "Auto-fills rates, Federal/NY taxes, Union Dues, HRA & 401(k)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                             )
@@ -279,7 +306,7 @@ fun DeductionsTab(
                             ) {
                                 Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Camera")
+                                Text("Camera", maxLines = 1, softWrap = false)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -292,11 +319,11 @@ fun DeductionsTab(
                             ) {
                                 Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Gallery")
+                                Text("Gallery", maxLines = 1, softWrap = false)
                             }
                         }
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(6.dp))
 
                         TextButton(
                             onClick = { showPasteDialog = true },
@@ -310,19 +337,69 @@ fun DeductionsTab(
 
                     uiState.scanError?.let { errorMsg ->
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = errorMsg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                        Text(text = errorMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
         }
 
-        // 2. Hourly Pay Rates Card
+        // 2. Work Schedule, Payroll Cutoff & Daily Reminder Card
         item {
-            SectionCard(title = "Hourly Pay Rates") {
+            val payrollSummary = when (payroll.cycleType) {
+                PayrollCycleType.CUSTOM_RANGE -> "Custom Dates"
+                PayrollCycleType.BI_WEEKLY -> "Bi-Weekly · ${Formatters.dayOfWeekShort(payroll.endDayOfWeek)} ${Formatters.formatTimeOfDay(payroll.cutoffHour, payroll.cutoffMinute)}"
+                PayrollCycleType.WEEKLY -> "Weekly · ${Formatters.dayOfWeekShort(payroll.endDayOfWeek)} ${Formatters.formatTimeOfDay(payroll.cutoffHour, payroll.cutoffMinute)}"
+            }
+            val recurringSummary = if (recurring.enabled) {
+                "${formatDaysSummary(recurring.daysOfWeek)} · ${Formatters.hours(recurring.straightHours)}/day"
+            } else {
+                "Off"
+            }
+            val reminderSummary = if (reminder.enabled) {
+                "Daily at ${Formatters.formatTimeOfDay(reminder.hour, reminder.minute)}"
+            } else {
+                "Off"
+            }
+
+            CollapsibleSectionCard(
+                title = "Schedule & Reminders",
+                subtitle = "$payrollSummary · Reminder: $reminderSummary",
+                expanded = expandSchedule,
+                onToggle = { expandSchedule = !expandSchedule }
+            ) {
+                SettingsActionRow(
+                    icon = Icons.Default.CalendarMonth,
+                    title = "Payroll Period Start & End",
+                    subtitle = payrollSummary,
+                    onClick = { showPayrollDialog = true }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                SettingsActionRow(
+                    icon = Icons.Default.Repeat,
+                    title = "Recurring Weekly Shifts",
+                    subtitle = recurringSummary,
+                    trailingActionLabel = if (recurring.enabled) "Fill Week" else null,
+                    onTrailingAction = onFillRecurringForPayroll,
+                    onClick = { showRecurringDialog = true }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                SettingsActionRow(
+                    icon = Icons.Default.NotificationsActive,
+                    title = "Daily Overtime Reminder",
+                    subtitle = reminderSummary,
+                    onClick = { showReminderDialog = true }
+                )
+            }
+        }
+
+        // 3. Hourly Pay Rates Card
+        item {
+            CollapsibleSectionCard(
+                title = "Hourly Pay Rates",
+                subtitle = "${Formatters.currency(settings.regularHourlyRate)}/hr · OT ${Formatters.currency(settings.effectiveOvertimeRate)}/hr",
+                expanded = expandRates,
+                onToggle = { expandRates = !expandRates }
+            ) {
                 OutlinedTextField(
                     value = regRateText,
                     onValueChange = { input ->
@@ -356,17 +433,10 @@ fun DeductionsTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        Text("Enter custom overtime rate directly", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                         Text(
-                            text = "Enter custom overtime rate directly",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = if (settings.useCustomOvertimeRate) {
-                                "Using manual OT hourly rate"
-                            } else {
-                                "Auto-calculated at ${Formatters.decimalInput(settings.overtimeMultiplier)}x regular rate"
-                            },
+                            text = if (settings.useCustomOvertimeRate) "Using manual OT hourly rate"
+                            else "Auto-calculated at ${Formatters.decimalInput(settings.overtimeMultiplier)}x regular rate",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -425,7 +495,7 @@ fun DeductionsTab(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(1.5, 2.0).forEach { mult ->
                             AssistChip(
                                 onClick = {
@@ -442,38 +512,23 @@ fun DeductionsTab(
                         }
                     }
                 }
-
-                Spacer(Modifier.height(10.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Active Overtime Rate",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "${Formatters.currency(settings.effectiveOvertimeRate)}/hr",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
             }
         }
 
-        // 3. Federal, NY State, NYC & Statutory Taxes Card
+        // 4. Federal & New York Taxes Card
         item {
-            SectionCard(title = "Federal & New York Taxes") {
+            val taxSummary = if (settings.taxCalculationMode == TaxCalculationMode.PROGRESSIVE_NY_FEDERAL) {
+                "NY + Fed Brackets · ${settings.filingStatus.label} · ${settings.nyLocalTaxType.label}"
+            } else {
+                "Flat · Fed ${Formatters.percent(settings.federalTaxValue)} · NY ${Formatters.percent(settings.stateTaxValue)}"
+            }
+
+            CollapsibleSectionCard(
+                title = "Federal & New York Taxes",
+                subtitle = taxSummary,
+                expanded = expandTaxes,
+                onToggle = { expandTaxes = !expandTaxes }
+            ) {
                 val modeOptions = listOf(
                     TaxCalculationMode.PROGRESSIVE_NY_FEDERAL to "NY + Fed Brackets",
                     TaxCalculationMode.FLAT_CUSTOM to "Flat Rates"
@@ -484,7 +539,7 @@ fun DeductionsTab(
                             shape = SegmentedButtonDefaults.itemShape(idx, modeOptions.size),
                             selected = settings.taxCalculationMode == mode,
                             onClick = { onUpdatePaySettings { it.copy(taxCalculationMode = mode) } },
-                            label = { Text(label) }
+                            label = { Text(label, maxLines = 1, softWrap = false) }
                         )
                     }
                 }
@@ -506,29 +561,26 @@ fun DeductionsTab(
                     }
 
                     Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "Tax Filing Status",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text("Tax Filing Status", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
+                    val filingShortLabels = listOf(
+                        FilingStatus.SINGLE to "Single",
+                        FilingStatus.MARRIED_JOINT to "Married",
+                        FilingStatus.HEAD_OF_HOUSEHOLD to "Head"
+                    )
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        FilingStatus.entries.forEachIndexed { idx, status ->
+                        filingShortLabels.forEachIndexed { idx, (status, label) ->
                             SegmentedButton(
-                                shape = SegmentedButtonDefaults.itemShape(idx, FilingStatus.entries.size),
+                                shape = SegmentedButtonDefaults.itemShape(idx, filingShortLabels.size),
                                 selected = settings.filingStatus == status,
                                 onClick = { onUpdatePaySettings { it.copy(filingStatus = status) } },
-                                label = { Text(status.label, style = MaterialTheme.typography.labelSmall) }
+                                label = { Text(label, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
 
                     Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "New York Local Tax",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text("New York Local Tax", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -572,7 +624,7 @@ fun DeductionsTab(
                                     if (v >= 0.0) onUpdatePaySettings { it.copy(extraFederalWithholding = v) }
                                 }
                             },
-                            label = { Text("Extra Fed $/chk") },
+                            label = { Text("Extra Fed $") },
                             prefix = { Text("$") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -586,7 +638,7 @@ fun DeductionsTab(
                                     if (v >= 0.0) onUpdatePaySettings { it.copy(extraStateWithholding = v) }
                                 }
                             },
-                            label = { Text("Extra NY $/chk") },
+                            label = { Text("Extra NY $") },
                             prefix = { Text("$") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -648,21 +700,10 @@ fun DeductionsTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "FICA (Social Security 6.2% + Medicare 1.45%)",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "2026 OASDI wage base: $184,500",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text("FICA (Social Security 6.2% + Medicare 1.45%)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                        Text("2026 OASDI wage base: $184,500", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(
-                        checked = settings.includeFicaTaxes,
-                        onCheckedChange = { checked -> onUpdatePaySettings { it.copy(includeFicaTaxes = checked) } }
-                    )
+                    Switch(checked = settings.includeFicaTaxes, onCheckedChange = { c -> onUpdatePaySettings { it.copy(includeFicaTaxes = c) } })
                 }
 
                 Row(
@@ -671,48 +712,47 @@ fun DeductionsTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "NY Statutory (PFL 0.432% + SDI $0.60/wk)",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "2026 NY Paid Family Leave & Disability",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text("NY Statutory (PFL 0.432% + SDI/DBL)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                        Text("2026 NY Paid Family Leave & Disability", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(
-                        checked = settings.includeNyStatutoryTaxes,
-                        onCheckedChange = { checked -> onUpdatePaySettings { it.copy(includeNyStatutoryTaxes = checked) } }
-                    )
+                    Switch(checked = settings.includeNyStatutoryTaxes, onCheckedChange = { c -> onUpdatePaySettings { it.copy(includeNyStatutoryTaxes = c) } })
                 }
 
                 Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Paycheck Frequency (used for bracket annualization)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text("Paycheck Frequency", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(52 to "Weekly", 26 to "Bi-Weekly", 24 to "2x/Mo", 12 to "Monthly").forEach { (periods, label) ->
+                    listOf(52 to "Weekly", 26 to "Bi-Weekly", 24 to "2x/Month", 12 to "Monthly").forEach { (periods, label) ->
                         FilterChip(
                             selected = settings.payPeriodsPerYear == periods,
                             onClick = { onUpdatePaySettings { it.copy(payPeriodsPerYear = periods) } },
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                            label = { Text(label, maxLines = 1, softWrap = false) }
                         )
                     }
                 }
             }
         }
 
-        // 4. Union Dues & Other Deductions Card
+        // 5. Union Dues & Other Deductions (HRA, Medical, etc.) Card
         item {
-            SectionCard(title = "Union Dues & Other Deductions") {
+            val unionSummary = if (settings.unionDuesValue > 0.0) {
+                val uStr = if (settings.unionDuesMode == DeductionMode.PERCENTAGE) Formatters.percent(settings.unionDuesValue) else Formatters.currency(settings.unionDuesValue)
+                "Union: $uStr"
+            } else {
+                "Union: None"
+            }
+            val customCount = settings.customDeductions.size
+            val customSummary = if (customCount > 0) "$customCount custom" else "No custom"
+
+            CollapsibleSectionCard(
+                title = "Union Dues & Other Deductions",
+                subtitle = "$unionSummary · $customSummary (HRA, etc.)",
+                expanded = expandUnionAndOther,
+                onToggle = { expandUnionAndOther = !expandUnionAndOther }
+            ) {
                 TaxInputRow(
                     label = "Union Dues",
                     valueText = unionDuesText,
@@ -736,9 +776,10 @@ fun DeductionsTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Additional Check Deductions (HRA, etc.)",
+                        text = "Additional Deductions (HRA, etc.)",
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = {
                         editingDeduction = null
@@ -780,12 +821,14 @@ fun DeductionsTab(
                                         Text(
                                             text = ded.name,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         val amountStr = if (ded.mode == DeductionMode.PERCENTAGE) {
                                             "${Formatters.percent(ded.value)} of gross"
                                         } else {
-                                            "${Formatters.currency(ded.value)} / paycheck"
+                                            "${Formatters.currency(ded.value)} / check"
                                         }
                                         val taxLabel = if (ded.isPreTax) "Pre-tax" else "Post-tax"
                                         Text(
@@ -802,23 +845,13 @@ fun DeductionsTab(
                                             },
                                             modifier = Modifier.size(32.dp)
                                         ) {
-                                            Icon(
-                                                Icons.Default.Edit,
-                                                contentDescription = "Edit ${ded.name}",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            Icon(Icons.Default.Edit, contentDescription = "Edit ${ded.name}", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                         }
                                         IconButton(
                                             onClick = { onRemoveCustomDeduction(ded.id) },
                                             modifier = Modifier.size(32.dp)
                                         ) {
-                                            Icon(
-                                                Icons.Default.DeleteOutline,
-                                                contentDescription = "Remove ${ded.name}",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Remove ${ded.name}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }
@@ -829,13 +862,24 @@ fun DeductionsTab(
             }
         }
 
-        // 5. 401(k) Deduction Card (Traditional / Roth / Split)
+        // 6. 401(k) Deduction Card (Traditional / Roth / Split)
         item {
-            SectionCard(title = "401(k) Deduction") {
+            val k401Summary = when (settings.contribution401kType) {
+                Contribution401kType.TRADITIONAL -> "Traditional ${Formatters.percent(settings.activeTraditional401kPercent)} (pre-tax)"
+                Contribution401kType.ROTH -> "Roth ${Formatters.percent(settings.activeRoth401kPercent)} (post-tax)"
+                Contribution401kType.SPLIT -> "Split ${Formatters.percent(settings.totalActive401kPercent)} (${Formatters.percent(settings.activeTraditional401kPercent)} Trad / ${Formatters.percent(settings.activeRoth401kPercent)} Roth)"
+            }
+
+            CollapsibleSectionCard(
+                title = "401(k) Deduction",
+                subtitle = k401Summary,
+                expanded = expand401k,
+                onToggle = { expand401k = !expand401k }
+            ) {
                 val options = listOf(
-                    Contribution401kType.TRADITIONAL to "Traditional",
+                    Contribution401kType.TRADITIONAL to "Trad",
                     Contribution401kType.ROTH to "Roth",
-                    Contribution401kType.SPLIT to "Both (Split)"
+                    Contribution401kType.SPLIT to "Split"
                 )
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     options.forEachIndexed { index, (type, label) ->
@@ -856,7 +900,7 @@ fun DeductionsTab(
                                     }
                                 }
                             },
-                            label = { Text(label) }
+                            label = { Text(label, maxLines = 1, softWrap = false) }
                         )
                     }
                 }
@@ -883,7 +927,7 @@ fun DeductionsTab(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(3.0, 6.0, 10.0, 15.0).forEach { pct ->
                                 AssistChip(
                                     onClick = {
@@ -918,7 +962,7 @@ fun DeductionsTab(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(3.0, 6.0, 10.0, 15.0).forEach { pct ->
                                 AssistChip(
                                     onClick = {
@@ -931,42 +975,28 @@ fun DeductionsTab(
                         }
                     }
                 }
-
-                Spacer(Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = when (settings.contribution401kType) {
-                            Contribution401kType.TRADITIONAL ->
-                                "Traditional 401(k) is deducted before Federal & NY taxes, lowering your taxable income today."
-                            Contribution401kType.ROTH ->
-                                "Roth 401(k) is deducted after taxes so qualified withdrawals in retirement are tax-free."
-                            Contribution401kType.SPLIT ->
-                                "Total 401(k): ${Formatters.percent(settings.totalActive401kPercent)} " +
-                                    "(${Formatters.percent(settings.activeTraditional401kPercent)} pre-tax + " +
-                                    "${Formatters.percent(settings.activeRoth401kPercent)} Roth post-tax)."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
             }
         }
 
-        // 6. Backup & Spreadsheet Sync (CSV — Excel & Google Sheets)
+        // 7. Backup & Spreadsheet Sync (CSV — Excel & Google Sheets)
         item {
-            SectionCard(title = "Backup & Spreadsheet Sync (CSV)") {
+            val backupSubtitle = backup.lastBackupTimestampMs?.let {
+                "Last synced ${Formatters.formatTimestamp(it)}"
+            } ?: "Auto-backup ${if (backup.autoBackupOnChange) "ON" else "OFF"} · Excel/Sheets CSV"
+
+            CollapsibleSectionCard(
+                title = "Backup & Spreadsheet Sync (CSV)",
+                subtitle = backupSubtitle,
+                expanded = expandBackup,
+                onToggle = { expandBackup = !expandBackup }
+            ) {
                 Text(
-                    text = "Saves an Excel & Google Sheets-ready CSV with all daily hours, pay rates, Federal/NY taxes, union dues, 401(k) deductions, and net pay.",
+                    text = "Saves an Excel & Google Sheets-ready CSV with all daily hours, pay rates, Federal/NY taxes, union dues, HRA, 401(k) deductions, and net pay.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -985,31 +1015,18 @@ fun DeductionsTab(
                             else ->
                                 "Local auto-copy: Documents/ShiftPay/ShiftPay_Backup.csv"
                         }
-                        Text(
-                            text = linkedLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Text(linkedLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                         val lastTimeText = backup.lastBackupTimestampMs?.let {
                             "Last backed up: ${Formatters.formatTimestamp(it)} (${uiState.allEntries.size} shifts)"
                         } ?: "Not backed up yet (${uiState.allEntries.size} shifts logged)"
-                        Text(
-                            text = lastTimeText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text(lastTimeText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         backup.lastBackupSummary?.let { summary ->
-                            Text(
-                                text = summary,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            Text(summary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1017,49 +1034,28 @@ fun DeductionsTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Auto-backup on every change",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "Updates CSV automatically when you log or edit shifts",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text("Auto-backup on every change", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text("Updates CSV automatically when you log or edit shifts", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked = backup.autoBackupOnChange, onCheckedChange = onToggleAutoBackupOnChange)
                 }
 
-                Spacer(Modifier.height(6.dp))
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Daily background backup (24h)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "Refreshes your CSV backup once per day automatically",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text("Daily background backup (24h)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text("Refreshes your CSV backup once per day automatically", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked = backup.dailyBackupEnabled, onCheckedChange = onToggleDailyBackup)
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
                 if (uiState.isBackingUp) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         Text("Updating CSV backup...", style = MaterialTheme.typography.bodySmall)
                     }
@@ -1070,7 +1066,7 @@ fun DeductionsTab(
                     ) {
                         Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Save / Link File in Google Drive or Files")
+                        Text("Save / Link in Google Drive or Files", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
 
                     Spacer(Modifier.height(8.dp))
@@ -1085,8 +1081,8 @@ fun DeductionsTab(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                         ) {
                             Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Back Up Now")
+                            Spacer(Modifier.width(4.dp))
+                            Text("Back Up", maxLines = 1, softWrap = false)
                         }
                         OutlinedButton(
                             onClick = {
@@ -1106,12 +1102,12 @@ fun DeductionsTab(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                         ) {
                             Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Share CSV")
+                            Spacer(Modifier.width(4.dp))
+                            Text("Share CSV", maxLines = 1, softWrap = false)
                         }
                     }
 
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
 
                     TextButton(
                         onClick = {
@@ -1128,6 +1124,44 @@ fun DeductionsTab(
                 }
             }
         }
+    }
+
+    if (showPayrollDialog) {
+        PayrollSettingsDialog(
+            initial = payroll,
+            onDismiss = { showPayrollDialog = false },
+            onSave = { updated ->
+                onUpdatePayrollSettings { updated }
+                showPayrollDialog = false
+            }
+        )
+    }
+
+    if (showRecurringDialog) {
+        RecurringShiftSettingsDialog(
+            initial = recurring,
+            onDismiss = { showRecurringDialog = false },
+            onSave = { updated ->
+                onUpdateRecurringSettings(true) { updated }
+                showRecurringDialog = false
+            }
+        )
+    }
+
+    if (showReminderDialog) {
+        ReminderSettingsDialog(
+            initial = reminder,
+            allEntries = uiState.allEntries,
+            onDismiss = { showReminderDialog = false },
+            onSave = { updated ->
+                onUpdateReminderSettings { updated }
+                showReminderDialog = false
+            },
+            onSendTestNow = { draft ->
+                onUpdateReminderSettings { draft }
+                onSendTestReminder()
+            }
+        )
     }
 
     if (showDeductionDialog) {
@@ -1160,6 +1194,123 @@ fun DeductionsTab(
                 onApplyScanResult(parsed, applyRates, useProgressive, usePercentages, includeGap)
             }
         )
+    }
+}
+
+@Composable
+private fun CollapsibleSectionCard(
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    Spacer(Modifier.height(12.dp))
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    trailingActionLabel: String? = null,
+    onTrailingAction: (() -> Unit)? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (trailingActionLabel != null && onTrailingAction != null) {
+            TextButton(
+                onClick = onTrailingAction,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(trailingActionLabel, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            }
+        } else {
+            Icon(
+                Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -1265,29 +1416,6 @@ private fun CustomDeductionEditorDialog(
     )
 }
 
-@Composable
-private fun SectionCard(
-    title: String,
-    content: @Composable () -> Unit
-) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(12.dp))
-            content()
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TaxInputRow(
@@ -1316,13 +1444,13 @@ private fun TaxInputRow(
                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                 selected = mode == DeductionMode.PERCENTAGE,
                 onClick = { onModeChange(DeductionMode.PERCENTAGE) },
-                label = { Text("% of Gross") }
+                label = { Text("% of Gross", maxLines = 1, softWrap = false) }
             )
             SegmentedButton(
                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                 selected = mode == DeductionMode.FIXED_AMOUNT,
                 onClick = { onModeChange(DeductionMode.FIXED_AMOUNT) },
-                label = { Text("$ Fixed / Check") }
+                label = { Text("$ Fixed / Check", maxLines = 1, softWrap = false) }
             )
         }
     }
@@ -1551,9 +1679,7 @@ private fun ScanReviewDialog(
             Button(
                 enabled = result.hasAnyDeductions || (applyRates && (result.regularHourlyRate != null || result.overtimeHourlyRate != null)),
                 onClick = { onApply(applyRates, useProgressiveBrackets, usePercentages, includeGap) }
-            ) {
-                Text("Auto-Fill All")
-            }
+            ) { Text("Auto-Fill All") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
@@ -1569,13 +1695,16 @@ private fun DetectedLineItem(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
         if (amount != null) {
             val pctText = percent?.let { " → ${Formatters.percent(it)}" } ?: ""
@@ -1583,13 +1712,16 @@ private fun DetectedLineItem(
                 text = "${Formatters.currency(amount)}$pctText",
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false
             )
         } else {
             Text(
                 text = "—",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.outline
+                color = MaterialTheme.colorScheme.outline,
+                maxLines = 1
             )
         }
     }

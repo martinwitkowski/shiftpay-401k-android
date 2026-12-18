@@ -7,6 +7,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,6 +58,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shiftpay.timetracker.domain.MilestoneProjection
 import com.shiftpay.timetracker.domain.RetirementCalculator
@@ -72,7 +75,7 @@ import com.shiftpay.timetracker.ui.theme.PositiveGreenDark
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun Calculator401kTab(
     uiState: ShiftPayUiState,
@@ -103,24 +106,12 @@ fun Calculator401kTab(
         calc.employerMatchPercent,
         calc.expectedAnnualReturnPercent
     ) {
-        if (customGrossText.toDoubleOrNull() != calc.customAnnualGross) {
-            customGrossText = Formatters.decimalInput(calc.customAnnualGross)
-        }
-        if (weeklyRegText.toDoubleOrNull() != calc.expectedWeeklyRegularHours) {
-            weeklyRegText = Formatters.decimalInput(calc.expectedWeeklyRegularHours)
-        }
-        if (weeklyOtText.toDoubleOrNull() != calc.expectedWeeklyOvertimeHours) {
-            weeklyOtText = Formatters.decimalInput(calc.expectedWeeklyOvertimeHours)
-        }
-        if (balanceText.toDoubleOrNull() != calc.currentBalance) {
-            balanceText = Formatters.decimalInput(calc.currentBalance)
-        }
-        if (matchText.toDoubleOrNull() != calc.employerMatchPercent) {
-            matchText = Formatters.decimalInput(calc.employerMatchPercent)
-        }
-        if (returnText.toDoubleOrNull() != calc.expectedAnnualReturnPercent) {
-            returnText = Formatters.decimalInput(calc.expectedAnnualReturnPercent)
-        }
+        if (customGrossText.toDoubleOrNull() != calc.customAnnualGross) customGrossText = Formatters.decimalInput(calc.customAnnualGross)
+        if (weeklyRegText.toDoubleOrNull() != calc.expectedWeeklyRegularHours) weeklyRegText = Formatters.decimalInput(calc.expectedWeeklyRegularHours)
+        if (weeklyOtText.toDoubleOrNull() != calc.expectedWeeklyOvertimeHours) weeklyOtText = Formatters.decimalInput(calc.expectedWeeklyOvertimeHours)
+        if (balanceText.toDoubleOrNull() != calc.currentBalance) balanceText = Formatters.decimalInput(calc.currentBalance)
+        if (matchText.toDoubleOrNull() != calc.employerMatchPercent) matchText = Formatters.decimalInput(calc.employerMatchPercent)
+        if (returnText.toDoubleOrNull() != calc.expectedAnnualReturnPercent) returnText = Formatters.decimalInput(calc.expectedAnnualReturnPercent)
     }
 
     LazyColumn(
@@ -139,10 +130,13 @@ fun Calculator401kTab(
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.TrendingUp,
                                 contentDescription = null,
@@ -150,9 +144,11 @@ fun Calculator401kTab(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Adjust 401(k) Contribution",
+                                text = "Adjust 401(k)",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Surface(
@@ -160,9 +156,11 @@ fun Calculator401kTab(
                             color = MaterialTheme.colorScheme.secondaryContainer
                         ) {
                             Text(
-                                text = "Current: ${Formatters.percent(pay.totalActive401kPercent)}",
+                                text = "Now: ${Formatters.percent(pay.totalActive401kPercent)}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -171,7 +169,7 @@ fun Calculator401kTab(
                     Spacer(Modifier.height(10.dp))
 
                     val typeOptions = listOf(
-                        Contribution401kType.TRADITIONAL to "Traditional",
+                        Contribution401kType.TRADITIONAL to "Trad",
                         Contribution401kType.ROTH to "Roth",
                         Contribution401kType.SPLIT to "Split"
                     )
@@ -194,7 +192,7 @@ fun Calculator401kTab(
                                         }
                                     }
                                 },
-                                label = { Text(label) }
+                                label = { Text(label, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
@@ -230,10 +228,10 @@ fun Calculator401kTab(
 
                     Spacer(Modifier.height(8.dp))
 
-                    // Quick adjust chips relative to current setting
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         listOf(-3.0, -1.0, 1.0, 3.0).forEach { delta ->
                             val sign = if (delta > 0) "+" else ""
@@ -250,7 +248,7 @@ fun Calculator401kTab(
                                         }
                                     }
                                 },
-                                label = { Text("$sign${delta.toInt()}%") }
+                                label = { Text("$sign${delta.toInt()}%", maxLines = 1, softWrap = false) }
                             )
                         }
                     }
@@ -263,7 +261,11 @@ fun Calculator401kTab(
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Apply ${Formatters.percent(calc.totalAdjusted401kPercent)} to My Deductions")
+                        Text(
+                            text = "Apply ${Formatters.percent(calc.totalAdjusted401kPercent)} to My Deductions",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -329,7 +331,7 @@ fun Calculator401kTab(
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "Estimated annual gross: ${Formatters.wholeCurrency(result.annualGrossIncome)}/yr",
+                                text = "Est. annual gross: ${Formatters.wholeCurrency(result.annualGrossIncome)}/yr",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -420,7 +422,7 @@ fun Calculator401kTab(
                                     onUpdateCalculatorSettings { it.copy(employerMatchPercent = v.coerceIn(0.0, 25.0)) }
                                 }
                             },
-                            label = { Text("Employer Match") },
+                            label = { Text("Match %") },
                             suffix = { Text("%") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -434,7 +436,7 @@ fun Calculator401kTab(
                                     onUpdateCalculatorSettings { it.copy(expectedAnnualReturnPercent = v.coerceIn(0.0, 20.0)) }
                                 }
                             },
-                            label = { Text("Annual Return") },
+                            label = { Text("Return %") },
                             suffix = { Text("%") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -442,14 +444,17 @@ fun Calculator401kTab(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         listOf(5.0, 7.0, 8.0, 10.0).forEach { rate ->
                             AssistChip(
                                 onClick = {
                                     returnText = Formatters.decimalInput(rate)
                                     onUpdateCalculatorSettings { it.copy(expectedAnnualReturnPercent = rate) }
                                 },
-                                label = { Text("${rate.toInt()}% return") }
+                                label = { Text("${rate.toInt()}% return", maxLines = 1, softWrap = false) }
                             )
                         }
                     }
@@ -474,19 +479,21 @@ private fun ContributionSliderControl(
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
             )
             Text(
                 text = Formatters.percent(percent),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false
             )
         }
         Slider(
             value = percent.toFloat().coerceIn(0f, 30f),
             onValueChange = { raw ->
-                // Snap to 0.5% increments for smooth, accurate selection
                 val snapped = (raw * 2f).roundToInt() / 2.0
                 onChange(snapped)
             },
@@ -532,21 +539,27 @@ private fun OneYearImpactCard(
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(
-                            text = "You Save / Year",
+                            text = "You Save / Yr",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                         Text(
                             text = Formatters.wholeCurrency(adjusted.annualEmployeeContribution),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${Formatters.signedCurrency(result.annualContributionDelta, whole = true)} vs current",
+                            text = "${Formatters.signedCurrency(result.annualContributionDelta, whole = true)} vs now",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (result.annualContributionDelta >= 0) positiveColor else negativeColor,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -558,21 +571,27 @@ private fun OneYearImpactCard(
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(
-                            text = "Total w/ Match / Yr",
+                            text = "Total w/ Match",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                         Text(
                             text = Formatters.wholeCurrency(adjusted.annualTotalInto401k),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${Formatters.signedCurrency(result.annualTotal401kDelta, whole = true)} vs ${Formatters.wholeCurrency(current.annualTotalInto401k)}",
+                            text = "${Formatters.signedCurrency(result.annualTotal401kDelta, whole = true)}/yr",
                             style = MaterialTheme.typography.labelSmall,
                             color = totalDeltaColor,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -605,7 +624,7 @@ private fun OneYearImpactCard(
                     )
                     if (adjusted.estimatedAnnualTaxSavings > 1.0) {
                         Text(
-                            text = "Estimated annual federal tax savings from Traditional 401(k): ${Formatters.wholeCurrency(adjusted.estimatedAnnualTaxSavings)}/yr",
+                            text = "Est. annual tax savings from Traditional 401(k): ${Formatters.wholeCurrency(adjusted.estimatedAnnualTaxSavings)}/yr",
                             style = MaterialTheme.typography.labelSmall,
                             color = positiveColor
                         )
@@ -665,27 +684,32 @@ private fun GrowthChartCard(
                     .fillMaxWidth()
                     .height(190.dp)
             ) {
-                // Y-Axis Labels
                 Column(
                     modifier = Modifier
-                        .width(54.dp)
+                        .width(56.dp)
                         .height(166.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
                         text = Formatters.compactCurrency(maxVal),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Text(
                         text = Formatters.compactCurrency(maxVal * 0.5),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Text(
                         text = "$0",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
@@ -701,7 +725,6 @@ private fun GrowthChartCard(
                         val padY = 8.dp.toPx()
                         val usableH = h - padY * 2
 
-                        // Horizontal gridlines
                         listOf(0f, 0.5f, 1f).forEach { frac ->
                             val y = padY + usableH * frac
                             drawLine(
@@ -715,7 +738,6 @@ private fun GrowthChartCard(
                         fun xForYear(year: Int): Float = (year.toFloat() / RetirementCalculator.MAX_PROJECTION_YEARS) * w
                         fun yForVal(v: Double): Float = padY + usableH * (1f - (v / maxVal).toFloat().coerceIn(0f, 1f))
 
-                        // Current plan dashed curve
                         val currentPath = Path()
                         points.forEachIndexed { idx, pt ->
                             val x = xForYear(pt.year)
@@ -732,7 +754,6 @@ private fun GrowthChartCard(
                             )
                         )
 
-                        // Adjusted plan solid curve
                         val adjustedPath = Path()
                         points.forEachIndexed { idx, pt ->
                             val x = xForYear(pt.year)
@@ -745,7 +766,6 @@ private fun GrowthChartCard(
                             style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
                         )
 
-                        // Highlight dots at 10, 15, 20, 30, 35 years
                         RetirementCalculator.MILESTONE_YEARS.forEach { yr ->
                             val pt = points.getOrNull(yr) ?: return@forEach
                             val x = xForYear(yr)
@@ -763,7 +783,9 @@ private fun GrowthChartCard(
                             Text(
                                 text = lbl,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -786,7 +808,9 @@ private fun LegendItem(color: Color, label: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -812,7 +836,7 @@ private fun MilestonesCard(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Comparing New (${Formatters.percent(adjustedPercent)}) vs Current (${Formatters.percent(currentPercent)})",
+                text = "New (${Formatters.percent(adjustedPercent)}) vs Current (${Formatters.percent(currentPercent)})",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -830,35 +854,40 @@ private fun MilestonesCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Text(
-                                    text = "${milestone.years} yrs",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = Formatters.wholeCurrency(milestone.adjustedProjectedBalance),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Current plan: ${Formatters.wholeCurrency(milestone.currentProjectedBalance)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "${milestone.years}y",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = Formatters.wholeCurrency(milestone.adjustedProjectedBalance),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Now: ${Formatters.wholeCurrency(milestone.currentProjectedBalance)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
                         Column(horizontalAlignment = Alignment.End) {
@@ -866,12 +895,16 @@ private fun MilestonesCard(
                                 text = Formatters.signedCurrency(milestone.balanceDifference, whole = true),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = diffColor
+                                color = diffColor,
+                                maxLines = 1,
+                                softWrap = false
                             )
                             Text(
-                                text = "growth: ${Formatters.compactCurrency(milestone.adjustedInvestmentGrowth)}",
+                                text = "growth ${Formatters.compactCurrency(milestone.adjustedInvestmentGrowth)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }

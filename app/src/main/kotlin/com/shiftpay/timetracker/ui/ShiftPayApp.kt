@@ -1,18 +1,11 @@
 package com.shiftpay.timetracker.ui
 
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -21,7 +14,6 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -30,20 +22,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.shiftpay.timetracker.ui.components.ReminderSettingsDialog
 import com.shiftpay.timetracker.ui.screens.Calculator401kTab
 import com.shiftpay.timetracker.ui.screens.DeductionsTab
 import com.shiftpay.timetracker.ui.screens.TimeTrackerTab
@@ -53,9 +42,9 @@ private enum class AppTab(
     val headerTitle: String,
     val icon: ImageVector
 ) {
-    TIME_LOG("Time Log", "ShiftPay Time Tracker", Icons.Default.Schedule),
-    DEDUCTIONS("Pay & Tax", "Rates, Taxes & Check Scan", Icons.Default.AccountBalanceWallet),
-    CALCULATOR_401K("401(k) Calc", "401(k) Projection Calculator", Icons.Default.Savings)
+    TIME_LOG("Time Log", "ShiftPay 401k", Icons.Default.Schedule),
+    CALCULATOR_401K("401(k)", "401(k) Calculator", Icons.Default.Savings),
+    SETTINGS("Settings", "Settings", Icons.Default.Settings)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,7 +52,6 @@ private enum class AppTab(
 fun ShiftPayApp(viewModel: ShiftPayViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
-    var showReminderDialog by remember { mutableStateOf(false) }
     val selectedTab = AppTab.entries[selectedTabIndex]
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -95,56 +83,10 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
                 title = {
                     Text(
                         text = selectedTab.headerTitle,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                },
-                actions = {
-                    val reminder = uiState.reminderSettings
-                    Surface(
-                        onClick = { showReminderDialog = true },
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (reminder.enabled) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        modifier = Modifier.padding(end = 12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (reminder.enabled) {
-                                    Icons.Default.NotificationsActive
-                                } else {
-                                    Icons.Default.NotificationsNone
-                                },
-                                contentDescription = "Daily reminder settings",
-                                tint = if (reminder.enabled) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = if (reminder.enabled) {
-                                    Formatters.formatTimeOfDay(reminder.hour, reminder.minute)
-                                } else {
-                                    "Reminder"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (reminder.enabled) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -159,7 +101,7 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
                         selected = selectedTabIndex == index,
                         onClick = { selectedTabIndex = index },
                         icon = { Icon(tab.icon, contentDescription = tab.title) },
-                        label = { Text(tab.title) }
+                        label = { Text(tab.title, maxLines = 1, softWrap = false) }
                     )
                 }
             }
@@ -175,19 +117,28 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
                 onSelectFilter = viewModel::selectFilter,
                 onStepPayrollPeriod = viewModel::stepPayrollPeriod,
                 onResetPayrollToCurrent = viewModel::resetPayrollPeriodToCurrent,
-                onUpdatePayrollSettings = viewModel::updatePayrollPeriodSettings,
-                onUpdateRecurringSettings = viewModel::updateRecurringShiftSettings,
                 onFillRecurringForPayroll = viewModel::fillRecurringForActivePayroll,
                 onSaveEntry = viewModel::upsertTimeEntry,
                 onUpdateEntryDescription = viewModel::updateEntryDescription,
                 onDeleteEntry = viewModel::deleteTimeEntry,
                 modifier = contentModifier
             )
-            AppTab.DEDUCTIONS -> DeductionsTab(
+            AppTab.CALCULATOR_401K -> Calculator401kTab(
+                uiState = uiState,
+                onUpdateCalculatorSettings = viewModel::updateCalculatorSettings,
+                onApplyAdjustedToDeductions = viewModel::applyAdjusted401kToPaySettings,
+                modifier = contentModifier
+            )
+            AppTab.SETTINGS -> DeductionsTab(
                 uiState = uiState,
                 onUpdatePaySettings = viewModel::updatePaySettings,
                 onUpsertCustomDeduction = viewModel::upsertCustomDeduction,
                 onRemoveCustomDeduction = viewModel::removeCustomDeduction,
+                onUpdatePayrollSettings = viewModel::updatePayrollPeriodSettings,
+                onUpdateRecurringSettings = viewModel::updateRecurringShiftSettings,
+                onFillRecurringForPayroll = viewModel::fillRecurringForActivePayroll,
+                onUpdateReminderSettings = viewModel::updateReminderSettings,
+                onSendTestReminder = viewModel::sendTestReminderNotification,
                 onScanStarted = { viewModel.setScanningInProgress(true) },
                 onScannedTextReady = viewModel::processScannedText,
                 onScanFailed = viewModel::onScanFailed,
@@ -202,28 +153,6 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
                 onImportCsvBackup = viewModel::importCsvBackup,
                 modifier = contentModifier
             )
-            AppTab.CALCULATOR_401K -> Calculator401kTab(
-                uiState = uiState,
-                onUpdateCalculatorSettings = viewModel::updateCalculatorSettings,
-                onApplyAdjustedToDeductions = viewModel::applyAdjusted401kToPaySettings,
-                modifier = contentModifier
-            )
         }
-    }
-
-    if (showReminderDialog) {
-        ReminderSettingsDialog(
-            initial = uiState.reminderSettings,
-            allEntries = uiState.allEntries,
-            onDismiss = { showReminderDialog = false },
-            onSave = { updated ->
-                viewModel.updateReminderSettings { updated }
-                showReminderDialog = false
-            },
-            onSendTestNow = { draft ->
-                viewModel.updateReminderSettings { draft }
-                viewModel.sendTestReminderNotification()
-            }
-        )
     }
 }

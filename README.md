@@ -3,8 +3,8 @@
 An Android time-tracking, 2026 Federal & New York progressive withholding, union dues & paystub OCR scanner, custom payroll cutoff, recurring shifts, daily quick-add overtime reminder, CSV spreadsheet backup, and 401(k) projection app built with Kotlin, Jetpack Compose, Material 3, and on-device Google ML Kit OCR.
 
 ## Direct Download for Android Phone (No Cable Needed)
-1. On your Android phone, tap here to download the latest APK (`v1.4.0`):
-   **[Download ShiftPay-401k-v1.4.0.apk](https://github.com/martinwitkowski/shiftpay-401k-android/raw/main/releases/ShiftPay-401k-v1.4.0.apk)**
+1. On your Android phone, tap here to download the latest APK (`v1.4.1`):
+   **[Download ShiftPay-401k-v1.4.1.apk](https://github.com/martinwitkowski/shiftpay-401k-android/raw/main/releases/ShiftPay-401k-v1.4.1.apk)**
 2. Open the downloaded `.apk` file from your phone's notification bar or **Files / Downloads** app.
 3. Tap **Update** (your existing logged shifts, rates, and settings are preserved!) or **Install** if installing for the first time.
 

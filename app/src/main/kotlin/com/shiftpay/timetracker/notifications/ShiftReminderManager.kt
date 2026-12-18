@@ -148,7 +148,7 @@ object ShiftReminderManager {
         )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_REMINDER_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_shiftpay)
             .setContentTitle(copy.title)
             .setContentText(copy.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(copy.body))
@@ -192,7 +192,7 @@ object ShiftReminderManager {
         manager.cancel(NOTIFICATION_REMINDER_ID)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_CONFIRM_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_shiftpay)
             .setContentTitle("Overtime Logged")
             .setContentText(confirmationText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(confirmationText))

@@ -166,11 +166,27 @@ data class BackupSettings(
 )
 
 @Serializable
+data class ReminderSettings(
+    val enabled: Boolean = false,
+    /** 24-hour clock hour (0..23). Default 19 = 7:00 PM. */
+    val hour: Int = 19,
+    /** Minute (0..59). Default 0 = :00. */
+    val minute: Int = 0,
+    /** Quick-add overtime action presets shown directly on the notification. */
+    val quickAddOption1: Double = 1.0,
+    val quickAddOption2: Double = 2.0,
+    val quickAddOption3: Double = 4.0,
+    /** When true and recurring shifts are enabled, only fire on scheduled workdays. */
+    val onlyOnRecurringWorkdays: Boolean = true
+)
+
+@Serializable
 data class AppStateData(
     val entries: List<TimeEntry> = emptyList(),
     val paySettings: PaySettings = PaySettings(),
     val calculatorSettings: Calculator401kSettings = Calculator401kSettings(),
     val backupSettings: BackupSettings = BackupSettings(),
     val payrollPeriodSettings: PayrollPeriodSettings = PayrollPeriodSettings(),
-    val recurringShiftSettings: RecurringShiftSettings = RecurringShiftSettings()
+    val recurringShiftSettings: RecurringShiftSettings = RecurringShiftSettings(),
+    val reminderSettings: ReminderSettings = ReminderSettings()
 )

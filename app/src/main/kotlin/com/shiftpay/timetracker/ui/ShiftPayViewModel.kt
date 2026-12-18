@@ -26,7 +26,9 @@ import com.shiftpay.timetracker.model.PayPeriodFilter
 import com.shiftpay.timetracker.model.PaySettings
 import com.shiftpay.timetracker.model.PayrollPeriodSettings
 import com.shiftpay.timetracker.model.RecurringShiftSettings
+import com.shiftpay.timetracker.model.ReminderSettings
 import com.shiftpay.timetracker.model.TimeEntry
+import com.shiftpay.timetracker.notifications.ReminderScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +46,7 @@ data class ShiftPayUiState(
     val paySettings: PaySettings = PaySettings(),
     val payrollPeriodSettings: PayrollPeriodSettings = PayrollPeriodSettings(),
     val recurringShiftSettings: RecurringShiftSettings = RecurringShiftSettings(),
+    val reminderSettings: ReminderSettings = ReminderSettings(),
     val periodSummary: PeriodPaySummary = PayCalculator.calculatePeriodSummary(emptyList(), PaySettings()),
     val calculatorSettings: Calculator401kSettings = Calculator401kSettings(),
     val backupSettings: BackupSettings = BackupSettings(),
@@ -60,7 +63,8 @@ data class ShiftPayUiState(
 
 class ShiftPayViewModel(
     private val storage: ShiftPayStorage,
-    private val backupService: BackupService
+    private val backupService: BackupService,
+    private val reminderScheduler: ReminderScheduler
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ShiftPayUiState())
@@ -98,6 +102,17 @@ class ShiftPayViewModel(
             backupService.syncDailySchedule(
                 loaded.backupSettings.dailyBackupEnabled || loaded.recurringShiftSettings.enabled
             )
+            reminderScheduler.syncSchedule(loaded.reminderSettings)
+        }
+    }
+
+    /** Reloads from disk when returning to the app (e.g. after tapping +2h OT on a notification). */
+    fun reloadFromStorage() {
+        viewModelScope.launch {
+            val loaded = storage.load()
+            if (loaded != currentAppData()) {
+                applyDataState(loaded, isLoading = false)
+            }
         }
     }
 
@@ -109,7 +124,8 @@ class ShiftPayViewModel(
             calculatorSettings = state.calculatorSettings,
             backupSettings = state.backupSettings,
             payrollPeriodSettings = state.payrollPeriodSettings,
-            recurringShiftSettings = state.recurringShiftSettings
+            recurringShiftSettings = state.recurringShiftSettings,
+            reminderSettings = state.reminderSettings
         )
     }
 
@@ -145,6 +161,7 @@ class ShiftPayViewModel(
                 paySettings = data.paySettings,
                 payrollPeriodSettings = data.payrollPeriodSettings,
                 recurringShiftSettings = data.recurringShiftSettings,
+                reminderSettings = data.reminderSettings,
                 periodSummary = summary,
                 calculatorSettings = data.calculatorSettings,
                 backupSettings = data.backupSettings,
@@ -161,6 +178,7 @@ class ShiftPayViewModel(
         backupSettings: BackupSettings = _uiState.value.backupSettings,
         payrollSettings: PayrollPeriodSettings = _uiState.value.payrollPeriodSettings,
         recurringSettings: RecurringShiftSettings = _uiState.value.recurringShiftSettings,
+        reminderSettings: ReminderSettings = _uiState.value.reminderSettings,
         payrollOffset: Int = _uiState.value.payrollOffset,
         triggerAutoBackup: Boolean = false,
         statusMessage: String? = null
@@ -171,7 +189,8 @@ class ShiftPayViewModel(
             calculatorSettings = calcSettings,
             backupSettings = backupSettings,
             payrollPeriodSettings = payrollSettings,
-            recurringShiftSettings = recurringSettings
+            recurringShiftSettings = recurringSettings,
+            reminderSettings = reminderSettings
         )
         applyDataState(data, payrollOffset = payrollOffset, statusMessage = statusMessage)
         viewModelScope.launch {
@@ -614,16 +633,47 @@ class ShiftPayViewModel(
         )
     }
 
+    fun updateReminderSettings(transform: (ReminderSettings) -> ReminderSettings) {
+        val updated = transform(_uiState.value.reminderSettings)
+        reminderScheduler.syncSchedule(updated)
+        val msg = if (updated.enabled) {
+            "Daily reminder set for ${Formatters.formatTimeOfDay(updated.hour, updated.minute)}"
+        } else {
+            "Daily reminder turned off"
+        }
+        persist(
+            reminderSettings = updated,
+            statusMessage = msg
+        )
+    }
+
+    fun sendTestReminderNotification() {
+        val sent = reminderScheduler.sendTestNotification(currentAppData())
+        _uiState.update {
+            it.copy(
+                statusMessage = if (sent) {
+                    "Test reminder sent — pull down your notification bar!"
+                } else {
+                    "Enable notification permission to receive check-in reminders."
+                }
+            )
+        }
+    }
+
     fun clearStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
     }
 
     companion object {
-        fun factory(storage: ShiftPayStorage, backupService: BackupService): ViewModelProvider.Factory =
+        fun factory(
+            storage: ShiftPayStorage,
+            backupService: BackupService,
+            reminderScheduler: ReminderScheduler
+        ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return ShiftPayViewModel(storage, backupService) as T
+                    return ShiftPayViewModel(storage, backupService, reminderScheduler) as T
                 }
             }
     }

@@ -106,8 +106,20 @@ data class Calculator401kSettings(
 }
 
 @Serializable
+data class BackupSettings(
+    val autoBackupOnChange: Boolean = true,
+    val dailyBackupEnabled: Boolean = true,
+    val linkedUri: String? = null,
+    val linkedDisplayName: String? = null,
+    val persistentUriSupported: Boolean = false,
+    val lastBackupTimestampMs: Long? = null,
+    val lastBackupSummary: String? = null
+)
+
+@Serializable
 data class AppStateData(
     val entries: List<TimeEntry> = emptyList(),
     val paySettings: PaySettings = PaySettings(),
-    val calculatorSettings: Calculator401kSettings = Calculator401kSettings()
+    val calculatorSettings: Calculator401kSettings = Calculator401kSettings(),
+    val backupSettings: BackupSettings = BackupSettings()
 )

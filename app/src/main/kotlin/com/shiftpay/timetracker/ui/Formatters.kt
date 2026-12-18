@@ -18,6 +18,7 @@ object Formatters {
 
     private val displayDateFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.US)
     private val shortDateFormatter = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
+    private val timestampFormatter = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US)
 
     fun currency(amount: Double): String = currencyFormat.format(amount)
 
@@ -65,5 +66,13 @@ object Formatters {
             val date = LocalDate.parse(iso)
             date.format(if (short) shortDateFormatter else displayDateFormatter)
         }.getOrDefault(iso)
+    }
+
+    fun formatTimestamp(epochMs: Long): String {
+        return runCatching {
+            java.time.Instant.ofEpochMilli(epochMs)
+                .atZone(java.time.ZoneId.systemDefault())
+                .format(timestampFormatter)
+        }.getOrDefault("")
     }
 }

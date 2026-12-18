@@ -109,6 +109,12 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
                 onUpdateScannedGross = viewModel::updateScannedGrossPay,
                 onDismissScanResult = viewModel::dismissScannedPaystub,
                 onApplyScanResult = viewModel::applyScannedPaystub,
+                onToggleAutoBackupOnChange = viewModel::setAutoBackupOnChange,
+                onToggleDailyBackup = viewModel::setDailyBackupEnabled,
+                onLinkBackupFile = viewModel::linkBackupFile,
+                onBackupNow = viewModel::backupNow,
+                onPrepareShareCsv = viewModel::prepareShareableCsv,
+                onImportCsvBackup = viewModel::importCsvBackup,
                 modifier = contentModifier
             )
             AppTab.CALCULATOR_401K -> Calculator401kTab(

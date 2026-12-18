@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.shiftpay.timetracker.data.AndroidBackupManager
 import com.shiftpay.timetracker.data.FileShiftPayStorage
 import com.shiftpay.timetracker.ui.ShiftPayApp
 import com.shiftpay.timetracker.ui.ShiftPayViewModel
@@ -15,11 +16,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val storage = FileShiftPayStorage(applicationContext)
+        val backupManager = AndroidBackupManager(applicationContext)
 
         enableEdgeToEdge()
         setContent {
             ShiftPay401kTheme {
-                val vm: ShiftPayViewModel = viewModel(factory = ShiftPayViewModel.factory(storage))
+                val vm: ShiftPayViewModel = viewModel(
+                    factory = ShiftPayViewModel.factory(storage, backupManager)
+                )
                 ShiftPayApp(viewModel = vm)
             }
         }

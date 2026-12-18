@@ -3,4 +3,7 @@
     <cache-path
         name="scanned_checks"
         path="scans/" />
+    <cache-path
+        name="exported_backups"
+        path="exports/" />
 </paths>

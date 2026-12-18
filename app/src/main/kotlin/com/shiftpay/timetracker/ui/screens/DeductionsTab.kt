@@ -2,6 +2,7 @@ package com.shiftpay.timetracker.ui.screens
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,10 +26,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -65,6 +70,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.shiftpay.timetracker.data.AndroidBackupManager
 import com.shiftpay.timetracker.domain.ParsedPaystubResult
 import com.shiftpay.timetracker.domain.PaystubParser
 import com.shiftpay.timetracker.model.Contribution401kType
@@ -87,14 +93,37 @@ fun DeductionsTab(
     onUpdateScannedGross: (Double?) -> Unit,
     onDismissScanResult: () -> Unit,
     onApplyScanResult: (ParsedPaystubResult, Boolean, Boolean) -> Unit,
+    onToggleAutoBackupOnChange: (Boolean) -> Unit,
+    onToggleDailyBackup: (Boolean) -> Unit,
+    onLinkBackupFile: (Uri) -> Unit,
+    onBackupNow: () -> Unit,
+    onPrepareShareCsv: ((Uri) -> Unit) -> Unit,
+    onImportCsvBackup: (Uri) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = uiState.paySettings
+    val backup = uiState.backupSettings
 
     var showPasteDialog by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    val createBackupDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            onLinkBackupFile(uri)
+        }
+    }
+
+    val importCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportCsvBackup(uri)
+        }
+    }
 
     fun scanImageUri(uri: Uri) {
         onScanStarted()
@@ -644,6 +673,192 @@ fun DeductionsTab(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(12.dp)
                     )
+                }
+            }
+        }
+
+        // 5. Backup & Spreadsheet Sync (CSV — Excel & Google Sheets)
+        item {
+            SectionCard(title = "Backup & Spreadsheet Sync (CSV)") {
+                Text(
+                    text = "Saves an Excel & Google Sheets-ready CSV with all daily hours, pay rates, taxes, 401(k) deductions, and net pay.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val linkedLabel = when {
+                            backup.persistentUriSupported && backup.linkedDisplayName != null ->
+                                "Auto-sync file: ${backup.linkedDisplayName} (+ Documents/ShiftPay)"
+                            backup.linkedDisplayName != null ->
+                                "Last Drive save: ${backup.linkedDisplayName} (Documents/ShiftPay auto-updates)"
+                            else ->
+                                "Local auto-copy: Documents/ShiftPay/ShiftPay_Backup.csv"
+                        }
+                        Text(
+                            text = linkedLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val lastTimeText = backup.lastBackupTimestampMs?.let {
+                            "Last backed up: ${Formatters.formatTimestamp(it)} (${uiState.allEntries.size} shifts)"
+                        } ?: "Not backed up yet (${uiState.allEntries.size} shifts logged)"
+                        Text(
+                            text = lastTimeText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        backup.lastBackupSummary?.let { summary ->
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto-backup on every change",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Updates CSV automatically when you log or edit shifts",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = backup.autoBackupOnChange,
+                        onCheckedChange = onToggleAutoBackupOnChange
+                    )
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Daily background backup (24h)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Refreshes your CSV backup once per day automatically",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = backup.dailyBackupEnabled,
+                        onCheckedChange = onToggleDailyBackup
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                if (uiState.isBackingUp) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Text(
+                            text = "Updating CSV backup...",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            createBackupDocLauncher.launch(AndroidBackupManager.DEFAULT_BACKUP_FILENAME)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Save / Link File in Google Drive or Files")
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onBackupNow,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                        ) {
+                            Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Back Up Now")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onPrepareShareCsv { uri ->
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/csv"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        putExtra(Intent.EXTRA_SUBJECT, "ShiftPay 401k Backup CSV")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(
+                                        Intent.createChooser(shareIntent, "Send CSV to Google Drive, Sheets, or Excel")
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share CSV")
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    TextButton(
+                        onClick = {
+                            importCsvLauncher.launch(
+                                arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/plain", "*/*")
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Import / Restore Shifts from CSV")
+                    }
                 }
             }
         }

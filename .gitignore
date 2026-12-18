@@ -15,3 +15,4 @@ app/build/
 .externalNativeBuild
 .cxx
 *.apk
+!releases/*.apk

@@ -85,8 +85,9 @@ object PayCalculator {
     ): List<TimeEntry> {
         val sorted = entries.sortedWith(
             compareByDescending<TimeEntry> { it.dateIso }
-                .thenByDescending { it.assignToNextPayroll }
-                .thenByDescending { it.shiftEndTimeMinutes ?: 0 }
+                .thenBy { it.shiftStartTimeMinutes ?: it.shiftEndTimeMinutes ?: Int.MAX_VALUE }
+                .thenBy { it.shiftEndTimeMinutes ?: Int.MAX_VALUE }
+                .thenBy { it.assignToNextPayroll }
         )
         val today = now.toLocalDate()
         return when (filter) {

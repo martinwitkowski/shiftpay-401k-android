@@ -119,7 +119,7 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
                 onResetPayrollToCurrent = viewModel::resetPayrollPeriodToCurrent,
                 onFillRecurringForPayroll = viewModel::fillRecurringForActivePayroll,
                 onSaveEntry = viewModel::upsertTimeEntry,
-                onUpdateEntryDescription = viewModel::updateEntryDescription,
+                onUpdateEntryQuickDetails = viewModel::updateEntryQuickDetails,
                 onDeleteEntry = viewModel::deleteTimeEntry,
                 modifier = contentModifier
             )

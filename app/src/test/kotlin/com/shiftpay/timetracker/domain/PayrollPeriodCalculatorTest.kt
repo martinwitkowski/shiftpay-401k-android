@@ -78,4 +78,53 @@ class PayrollPeriodCalculatorTest {
         assertTrue(PayrollPeriodCalculator.isEntryInWindow(onEndBeforeCutoff, window, settings))
         assertFalse(PayrollPeriodCalculator.isEntryInWindow(onEndAfterCutoff, window, settings))
     }
+
+    @Test
+    fun overnightSecondShiftCalculatesDurationAndRoutesPastCutoff() {
+        val settings = PayrollPeriodSettings(
+            cycleType = PayrollCycleType.WEEKLY,
+            endDayOfWeek = 3, // Wednesday
+            cutoffHour = 14,  // 2:00 PM
+            cutoffMinute = 0
+        )
+
+        // Duration checks: 7:00 AM – 2:00 PM = 7h; 5:00 PM – 1:00 AM overnight = 8h
+        assertEquals(7.0, PayrollPeriodCalculator.shiftDurationHours(7 * 60, 14 * 60), 0.001)
+        assertEquals(8.0, PayrollPeriodCalculator.shiftDurationHours(17 * 60, 1 * 60), 0.001)
+        assertTrue(PayrollPeriodCalculator.crossesMidnight(17 * 60, 1 * 60))
+        assertFalse(PayrollPeriodCalculator.crossesMidnight(7 * 60, 14 * 60))
+
+        // Fri Dec 18 -> Current payroll is Wed Dec 16 14:00 .. Wed Dec 23 14:00
+        val friNow = LocalDateTime.of(2026, 12, 18, 10, 0)
+        val current = PayrollPeriodCalculator.resolveWindow(settings, periodOffset = 0, now = friNow)
+        val next = PayrollPeriodCalculator.resolveWindow(settings, periodOffset = 1, now = friNow)
+
+        // Two shifts on Wed Dec 23:
+        // Shift 1: 7:00 AM – 2:00 PM -> stays in current payroll
+        val morningShift = TimeEntry(
+            dateIso = "2026-12-23",
+            straightHours = 7.0,
+            overtimeHours = 0.0,
+            location = "Tower A",
+            shiftStartTimeMinutes = 7 * 60,
+            shiftEndTimeMinutes = 14 * 60
+        )
+        // Shift 2: 5:00 PM – 1:00 AM (next morning) -> rolls into NEXT payroll!
+        val overnightSecondShift = TimeEntry(
+            dateIso = "2026-12-23",
+            straightHours = 0.0,
+            overtimeHours = 8.0,
+            location = "Tower B",
+            shiftStartTimeMinutes = 17 * 60,
+            shiftEndTimeMinutes = 1 * 60
+        )
+
+        assertFalse(PayrollPeriodCalculator.isEntryPastCutoff(morningShift, settings))
+        assertTrue(PayrollPeriodCalculator.isEntryInWindow(morningShift, current, settings))
+        assertFalse(PayrollPeriodCalculator.isEntryInWindow(morningShift, next, settings))
+
+        assertTrue(PayrollPeriodCalculator.isEntryPastCutoff(overnightSecondShift, settings))
+        assertFalse(PayrollPeriodCalculator.isEntryInWindow(overnightSecondShift, current, settings))
+        assertTrue(PayrollPeriodCalculator.isEntryInWindow(overnightSecondShift, next, settings))
+    }
 }

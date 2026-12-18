@@ -95,6 +95,8 @@ object ReminderLogic {
                 dateIso = dateIso,
                 straightHours = defaultStraight,
                 overtimeHours = addOt,
+                location = if (recurring.enabled) recurring.defaultLocation else "",
+                shiftStartTimeMinutes = if (recurring.enabled) recurring.defaultStartTimeMinutes else null,
                 shiftEndTimeMinutes = if (recurring.enabled) recurring.defaultEndTimeMinutes else null
             )
             updatedEntries = state.entries + updatedEntry
@@ -113,8 +115,10 @@ object ReminderLogic {
             recurringShiftSettings = updatedRecurring
         )
 
+        val todayStraight = updatedEntries.filter { it.dateIso == dateIso }.sumOf { it.straightHours }
+        val todayOt = updatedEntries.filter { it.dateIso == dateIso }.sumOf { it.overtimeHours }
         val confirmation = "Added +${formatShortHours(addOt)} OT for today " +
-            "(Total: ${formatShortHours(updatedEntry.straightHours)} straight, ${formatShortHours(updatedEntry.overtimeHours)} OT)"
+            "(Total: ${formatShortHours(todayStraight)} straight, ${formatShortHours(todayOt)} OT)"
 
         return QuickAddOvertimeResult(
             updatedState = updatedState,

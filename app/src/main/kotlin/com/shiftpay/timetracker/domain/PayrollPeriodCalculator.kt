@@ -93,9 +93,28 @@ object PayrollPeriodCalculator {
         }
     }
 
+    fun crossesMidnight(startMinutes: Int?, endMinutes: Int?): Boolean =
+        startMinutes != null && endMinutes != null && endMinutes < startMinutes
+
+    /**
+     * Computes shift duration in hours between [startMinutes] and [endMinutes].
+     * If [endMinutes] is earlier than [startMinutes], treats the shift as overnight crossing midnight.
+     */
+    fun shiftDurationHours(startMinutes: Int, endMinutes: Int): Double {
+        val start = startMinutes.coerceIn(0, 23 * 60 + 59)
+        val end = endMinutes.coerceIn(0, 23 * 60 + 59)
+        val diffMinutes = when {
+            end > start -> end - start
+            end < start -> (24 * 60 - start) + end
+            else -> 0
+        }
+        return kotlin.math.round((diffMinutes / 60.0) * 100.0) / 100.0
+    }
+
     /**
      * Determines the effective timestamp for a shift when assigning it to a payroll window.
-     * - If [TimeEntry.assignToNextPayroll] is true, it is treated as occurring after cutoff time.
+     * - If the shift crosses midnight (e.g. 5:00 PM – 1:00 AM), uses the actual next-morning end timestamp.
+     * - Else if [TimeEntry.assignToNextPayroll] is true, it is treated as occurring after cutoff time.
      * - Else if [TimeEntry.shiftEndTimeMinutes] is provided, that exact end time is used.
      * - Otherwise (legacy entries without a time), it uses the cutoff time so it stays in the
      *   period ending on that date rather than jumping forward.
@@ -103,6 +122,10 @@ object PayrollPeriodCalculator {
     fun effectiveEntryDateTime(entry: TimeEntry, settings: PayrollPeriodSettings): LocalDateTime? {
         val date = PayCalculator.parseDateOrNull(entry.dateIso) ?: return null
         val cutMins = settings.cutoffMinutesOfDay
+        if (entry.shiftEndTimeMinutes != null && crossesMidnight(entry.shiftStartTimeMinutes, entry.shiftEndTimeMinutes)) {
+            val endMins = entry.shiftEndTimeMinutes.coerceIn(0, 23 * 60 + 59)
+            return date.plusDays(1).atTime(LocalTime.of(endMins / 60, endMins % 60))
+        }
         val effectiveMinutes = when {
             entry.assignToNextPayroll -> (cutMins + 1).coerceAtMost(23 * 60 + 59)
             entry.shiftEndTimeMinutes != null -> entry.shiftEndTimeMinutes.coerceIn(0, 23 * 60 + 59)
@@ -140,6 +163,7 @@ object PayrollPeriodCalculator {
         if (!isCutoffDay(entry.dateIso, settings)) return false
         if (entry.assignToNextPayroll) return true
         val endMins = entry.shiftEndTimeMinutes ?: return false
+        if (crossesMidnight(entry.shiftStartTimeMinutes, endMins)) return true
         return endMins > settings.cutoffMinutesOfDay
     }
 }

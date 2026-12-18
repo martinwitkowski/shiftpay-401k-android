@@ -66,4 +66,51 @@ class CsvBackupCodecTest {
         assertNull(second.customOvertimeRate)
         assertEquals("Site B, \"Night\" shift", second.notes)
     }
+
+    @Test
+    fun roundTripsMultipleShiftsInOneDayWithTimesAndLocations() {
+        val settings = PaySettings(regularHourlyRate = 40.0)
+        val entries = listOf(
+            TimeEntry(
+                dateIso = "2026-12-18",
+                straightHours = 0.0,
+                overtimeHours = 6.0,
+                location = "Hudson Yards, Tower B",
+                shiftStartTimeMinutes = 17 * 60,
+                shiftEndTimeMinutes = 23 * 60,
+                notes = "Evening shutdown work"
+            ),
+            TimeEntry(
+                dateIso = "2026-12-18",
+                straightHours = 7.0,
+                overtimeHours = 0.0,
+                location = "Main Shop",
+                shiftStartTimeMinutes = 7 * 60,
+                shiftEndTimeMinutes = 14 * 60,
+                notes = "Morning shift"
+            )
+        )
+
+        val csv = CsvBackupCodec.exportToCsv(entries, settings)
+        assertTrue(csv.contains(",Shift Start,Shift End,Location"))
+
+        val imported = CsvBackupCodec.importFromCsv(csv)
+        assertEquals(0, imported.skippedRows)
+        assertEquals(2, imported.entries.size)
+
+        // Sorted chronologically within the day: 7:00 AM shift first, 5:00 PM shift second
+        val morning = imported.entries[0]
+        assertEquals("2026-12-18", morning.dateIso)
+        assertEquals(7 * 60, morning.shiftStartTimeMinutes)
+        assertEquals(14 * 60, morning.shiftEndTimeMinutes)
+        assertEquals("Main Shop", morning.location)
+        assertEquals(7.0, morning.straightHours, 0.01)
+
+        val evening = imported.entries[1]
+        assertEquals("2026-12-18", evening.dateIso)
+        assertEquals(17 * 60, evening.shiftStartTimeMinutes)
+        assertEquals(23 * 60, evening.shiftEndTimeMinutes)
+        assertEquals("Hudson Yards, Tower B", evening.location)
+        assertEquals(6.0, evening.overtimeHours, 0.01)
+    }
 }

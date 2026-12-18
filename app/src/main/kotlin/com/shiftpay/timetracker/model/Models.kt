@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import java.util.UUID
 
 const val MAX_SHIFT_DESCRIPTION_LENGTH = 250
+const val MAX_SHIFT_LOCATION_LENGTH = 100
 
 @Serializable
 enum class DeductionMode {
@@ -73,6 +74,10 @@ data class TimeEntry(
     val customRegularRate: Double? = null,
     val customOvertimeRate: Double? = null,
     val notes: String = "",
+    /** Optional work / jobsite location (free-text, max 100 chars). */
+    val location: String = "",
+    /** Optional shift start time in minutes from midnight (e.g. 7*60 = 420 for 7:00 AM). */
+    val shiftStartTimeMinutes: Int? = null,
     /** Optional shift end time in minutes from midnight (e.g. 14*60 = 840 for 2:00 PM). */
     val shiftEndTimeMinutes: Int? = null,
     /** Explicit override to push a cutoff-day shift into the next payroll period. */
@@ -107,8 +112,12 @@ data class RecurringShiftSettings(
     val daysOfWeek: Set<Int> = setOf(1, 2, 3, 4, 5),
     val straightHours: Double = 7.0,
     val overtimeHours: Double = 0.0,
+    /** Default start time for generated shifts (minutes from midnight). Default 07:00 (7:00 AM). */
+    val defaultStartTimeMinutes: Int = 7 * 60,
     /** Default end time for generated shifts (minutes from midnight). Default 14:00 (2:00 PM). */
     val defaultEndTimeMinutes: Int = 14 * 60,
+    /** Optional default work location for auto-logged shifts. */
+    val defaultLocation: String = "",
     val defaultDescription: String = "",
     /** ISO yyyy-MM-dd date from which auto-logging begins (set when user enables recurring shifts). */
     val startDateIso: String? = null,

@@ -23,6 +23,7 @@ import com.shiftpay.timetracker.model.Contribution401kType
 import com.shiftpay.timetracker.model.CustomDeduction
 import com.shiftpay.timetracker.model.DeductionMode
 import com.shiftpay.timetracker.model.MAX_SHIFT_DESCRIPTION_LENGTH
+import com.shiftpay.timetracker.model.MAX_SHIFT_LOCATION_LENGTH
 import com.shiftpay.timetracker.model.NyLocalTaxType
 import com.shiftpay.timetracker.model.PayPeriodFilter
 import com.shiftpay.timetracker.model.PaySettings
@@ -46,6 +47,7 @@ data class ShiftPayUiState(
     val activePayrollWindow: PayrollWindow = PayrollPeriodCalculator.resolveWindow(PayrollPeriodSettings()),
     val allEntries: List<TimeEntry> = emptyList(),
     val filteredEntries: List<TimeEntry> = emptyList(),
+    val recentLocations: List<String> = emptyList(),
     val paySettings: PaySettings = PaySettings(),
     val payrollPeriodSettings: PayrollPeriodSettings = PayrollPeriodSettings(),
     val recurringShiftSettings: RecurringShiftSettings = RecurringShiftSettings(),
@@ -154,18 +156,36 @@ class ShiftPayViewModel(
         )
         val comparison = RetirementCalculator.compareScenarios(data.paySettings, data.calculatorSettings)
 
+        val sortedAll = data.entries.sortedWith(
+            compareByDescending<TimeEntry> { it.dateIso }
+                .thenBy { it.shiftStartTimeMinutes ?: it.shiftEndTimeMinutes ?: Int.MAX_VALUE }
+                .thenBy { it.shiftEndTimeMinutes ?: Int.MAX_VALUE }
+                .thenBy { it.assignToNextPayroll }
+        )
+        val seenLocKeys = mutableSetOf<String>()
+        val recentLocs = buildList {
+            for (entry in sortedAll) {
+                val loc = entry.location.trim()
+                if (loc.isNotEmpty() && seenLocKeys.add(loc.lowercase())) {
+                    add(loc)
+                    if (size >= 8) break
+                }
+            }
+            val defaultLoc = data.recurringShiftSettings.defaultLocation.trim()
+            if (defaultLoc.isNotEmpty() && seenLocKeys.add(defaultLoc.lowercase()) && size < 8) {
+                add(defaultLoc)
+            }
+        }
+
         _uiState.update { current ->
             current.copy(
                 isLoading = isLoading,
                 selectedFilter = filter,
                 payrollOffset = payrollOffset,
                 activePayrollWindow = window,
-                allEntries = data.entries.sortedWith(
-                    compareByDescending<TimeEntry> { it.dateIso }
-                        .thenByDescending { it.assignToNextPayroll }
-                        .thenByDescending { it.shiftEndTimeMinutes ?: 0 }
-                ),
+                allEntries = sortedAll,
                 filteredEntries = filtered,
+                recentLocations = recentLocs,
                 paySettings = data.paySettings,
                 payrollPeriodSettings = data.payrollPeriodSettings,
                 recurringShiftSettings = data.recurringShiftSettings,
@@ -316,7 +336,8 @@ class ShiftPayViewModel(
 
     fun upsertTimeEntry(entry: TimeEntry) {
         val sanitized = entry.copy(
-            notes = entry.notes.trim().take(MAX_SHIFT_DESCRIPTION_LENGTH)
+            notes = entry.notes.trim().take(MAX_SHIFT_DESCRIPTION_LENGTH),
+            location = entry.location.trim().take(MAX_SHIFT_LOCATION_LENGTH)
         )
         val existing = _uiState.value.allEntries
         val updated = if (existing.any { it.id == sanitized.id }) {
@@ -335,10 +356,11 @@ class ShiftPayViewModel(
         }
 
         val movedToNext = PayrollPeriodCalculator.isEntryPastCutoff(sanitized, _uiState.value.payrollPeriodSettings)
-        val msg = if (movedToNext) {
-            "Saved ${Formatters.formatDateDisplay(sanitized.dateIso, short = true)} (past cutoff → next payroll)"
-        } else {
-            "Saved time entry for ${Formatters.formatDateDisplay(sanitized.dateIso, short = true)}"
+        val sameDayCount = updated.count { it.dateIso == sanitized.dateIso }
+        val msg = when {
+            movedToNext -> "Saved ${Formatters.formatDateDisplay(sanitized.dateIso, short = true)} (past cutoff → next payroll)"
+            sameDayCount > 1 -> "Saved Shift #$sameDayCount for ${Formatters.formatDateDisplay(sanitized.dateIso, short = true)}"
+            else -> "Saved shift for ${Formatters.formatDateDisplay(sanitized.dateIso, short = true)}"
         }
 
         persist(
@@ -346,6 +368,19 @@ class ShiftPayViewModel(
             recurringSettings = updatedRecurring,
             triggerAutoBackup = true,
             statusMessage = msg
+        )
+    }
+
+    fun updateEntryQuickDetails(entryId: String, newLocation: String, newDescription: String) {
+        val trimmedLoc = newLocation.trim().take(MAX_SHIFT_LOCATION_LENGTH)
+        val trimmedDesc = newDescription.trim().take(MAX_SHIFT_DESCRIPTION_LENGTH)
+        val updated = _uiState.value.allEntries.map { entry ->
+            if (entry.id == entryId) entry.copy(location = trimmedLoc, notes = trimmedDesc) else entry
+        }
+        persist(
+            entries = updated,
+            triggerAutoBackup = true,
+            statusMessage = "Saved shift details"
         )
     }
 
@@ -479,11 +514,11 @@ class ShiftPayViewModel(
 
                 val existing = _uiState.value.allEntries
                 val existingKeys = existing.map {
-                    "${it.dateIso}|${it.straightHours}|${it.overtimeHours}|${it.notes}"
+                    "${it.dateIso}|${it.straightHours}|${it.overtimeHours}|${it.shiftStartTimeMinutes}|${it.shiftEndTimeMinutes}|${it.location}|${it.notes}"
                 }.toSet()
 
                 val newEntries = imported.entries.filter {
-                    "${it.dateIso}|${it.straightHours}|${it.overtimeHours}|${it.notes}" !in existingKeys
+                    "${it.dateIso}|${it.straightHours}|${it.overtimeHours}|${it.shiftStartTimeMinutes}|${it.shiftEndTimeMinutes}|${it.location}|${it.notes}" !in existingKeys
                 }
 
                 val merged = existing + newEntries

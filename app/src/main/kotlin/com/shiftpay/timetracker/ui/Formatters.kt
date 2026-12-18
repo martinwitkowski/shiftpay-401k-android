@@ -92,6 +92,18 @@ object Formatters {
         return formatTimeOfDay(clamped / 60, clamped % 60)
     }
 
+    fun formatShiftTimeRange(startMinutes: Int?, endMinutes: Int?): String? {
+        return when {
+            startMinutes != null && endMinutes != null -> {
+                val suffix = if (endMinutes < startMinutes) " (+1d)" else ""
+                "${formatMinutesOfDay(startMinutes)} – ${formatMinutesOfDay(endMinutes)}$suffix"
+            }
+            startMinutes != null -> "Started ${formatMinutesOfDay(startMinutes)}"
+            endMinutes != null -> "Ended ${formatMinutesOfDay(endMinutes)}"
+            else -> null
+        }
+    }
+
     fun formatPayrollRange(window: PayrollWindow): String {
         val startDate = window.startDateTime.toLocalDate().format(compactMonthDayFormatter)
         val endDate = window.endDateTime.toLocalDate().format(compactMonthDayFormatter)

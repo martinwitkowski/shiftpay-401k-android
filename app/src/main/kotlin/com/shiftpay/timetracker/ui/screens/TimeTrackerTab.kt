@@ -32,10 +32,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
@@ -76,6 +78,7 @@ import com.shiftpay.timetracker.domain.PayrollPeriodCalculator
 import com.shiftpay.timetracker.domain.PayrollWindow
 import com.shiftpay.timetracker.domain.PeriodPaySummary
 import com.shiftpay.timetracker.model.MAX_SHIFT_DESCRIPTION_LENGTH
+import com.shiftpay.timetracker.model.MAX_SHIFT_LOCATION_LENGTH
 import com.shiftpay.timetracker.model.PayPeriodFilter
 import com.shiftpay.timetracker.model.PaySettings
 import com.shiftpay.timetracker.model.PayrollPeriodSettings
@@ -101,14 +104,51 @@ fun TimeTrackerTab(
     onResetPayrollToCurrent: () -> Unit,
     onFillRecurringForPayroll: () -> Unit,
     onSaveEntry: (TimeEntry) -> Unit,
-    onUpdateEntryDescription: (String, String) -> Unit,
+    onUpdateEntryQuickDetails: (String, String, String) -> Unit,
     onDeleteEntry: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showEditor by remember { mutableStateOf(false) }
     var editingEntry by remember { mutableStateOf<TimeEntry?>(null) }
+    var presetDateForNewShift by remember { mutableStateOf<LocalDate?>(null) }
     var pendingDelete by remember { mutableStateOf<TimeEntry?>(null) }
-    var quickNoteEntry by remember { mutableStateOf<TimeEntry?>(null) }
+    var quickDetailsEntry by remember { mutableStateOf<TimeEntry?>(null) }
+    var selectedLocationFilter by remember { mutableStateOf<String?>(null) }
+
+    val periodLocations = remember(uiState.filteredEntries) {
+        val seen = mutableSetOf<String>()
+        buildList {
+            for (entry in uiState.filteredEntries) {
+                val loc = entry.location.trim()
+                if (loc.isNotEmpty() && seen.add(loc.lowercase())) {
+                    add(loc)
+                }
+            }
+        }
+    }
+    val activeLocationFilter = remember(selectedLocationFilter, periodLocations) {
+        selectedLocationFilter?.takeIf { sel ->
+            periodLocations.any { it.equals(sel, ignoreCase = true) }
+        }
+    }
+    val displayedEntries = remember(uiState.filteredEntries, activeLocationFilter) {
+        if (activeLocationFilter == null) {
+            uiState.filteredEntries
+        } else {
+            uiState.filteredEntries.filter {
+                it.location.trim().equals(activeLocationFilter, ignoreCase = true)
+            }
+        }
+    }
+    val groupedByDay = remember(displayedEntries) {
+        displayedEntries.groupBy { it.dateIso }.entries.toList()
+    }
+
+    fun openAddShiftForDate(dateIso: String?) {
+        editingEntry = null
+        presetDateForNewShift = dateIso?.let { PayCalculator.parseDateOrNull(it) }
+        showEditor = true
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -163,64 +203,169 @@ fun TimeTrackerTab(
                 )
             }
 
-            // 4. Daily Work Log Header
+            // 4. Daily Work Log Header + Optional Location Filter Chips
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Daily Work Log",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "${uiState.filteredEntries.size} ${if (uiState.filteredEntries.size == 1) "shift" else "shifts"}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Daily Work Log",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        val dayCount = groupedByDay.size
+                        val shiftCount = displayedEntries.size
+                        val countLabel = if (shiftCount > dayCount && dayCount > 0) {
+                            "$shiftCount shifts · $dayCount ${if (dayCount == 1) "day" else "days"}"
+                        } else {
+                            "$shiftCount ${if (shiftCount == 1) "shift" else "shifts"}"
+                        }
+                        Text(
+                            text = countLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    if (periodLocations.size >= 2) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = activeLocationFilter == null,
+                                    onClick = { selectedLocationFilter = null },
+                                    label = { Text("All Locations", maxLines = 1, softWrap = false) }
+                                )
+                            }
+                            items(periodLocations) { loc ->
+                                FilterChip(
+                                    selected = activeLocationFilter.equals(loc, ignoreCase = true),
+                                    onClick = {
+                                        selectedLocationFilter = if (activeLocationFilter.equals(loc, ignoreCase = true)) {
+                                            null
+                                        } else {
+                                            loc
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.LocationOn,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text(loc, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
+                            }
+                        }
+                    }
+
+                    if (activeLocationFilter != null) {
+                        val locHours = displayedEntries.sumOf { it.straightHours + it.overtimeHours }
+                        val locGross = displayedEntries.sumOf {
+                            PayCalculator.calculateEntryBreakdown(it, uiState.paySettings).grossPay
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        Icons.Default.LocationOn,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "$activeLocationFilter · ${Formatters.hours(locHours)} · ${Formatters.currency(locGross)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { selectedLocationFilter = null },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                ) {
+                                    Text("All", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            // 5. Daily Entries List
-            if (uiState.filteredEntries.isEmpty()) {
+            // 5. Daily Entries List (grouped cleanly when a day has multiple shifts)
+            if (displayedEntries.isEmpty()) {
                 item {
                     EmptyLogCard(
                         recurringEnabled = uiState.recurringShiftSettings.enabled,
-                        onLogFirstDay = {
-                            editingEntry = null
-                            showEditor = true
-                        },
+                        onLogFirstDay = { openAddShiftForDate(null) },
                         onFillRecurring = onFillRecurringForPayroll
                     )
                 }
             } else {
-                items(uiState.filteredEntries, key = { it.id }) { entry ->
-                    TimeEntryCard(
-                        entry = entry,
-                        settings = uiState.paySettings,
-                        payrollSettings = uiState.payrollPeriodSettings,
-                        onEdit = {
-                            editingEntry = entry
-                            showEditor = true
-                        },
-                        onQuickEditDescription = { quickNoteEntry = entry },
-                        onDelete = { pendingDelete = entry }
-                    )
+                groupedByDay.forEach { (dateIso, dayShifts) ->
+                    val isMultiShiftDay = dayShifts.size > 1
+                    if (isMultiShiftDay) {
+                        item(key = "day_header_$dateIso") {
+                            MultiShiftDayHeader(
+                                dateIso = dateIso,
+                                shifts = dayShifts,
+                                settings = uiState.paySettings,
+                                onAddAnotherShift = { openAddShiftForDate(dateIso) }
+                            )
+                        }
+                    }
+                    items(
+                        items = dayShifts.mapIndexed { index, entry -> index to entry },
+                        key = { (_, entry) -> entry.id }
+                    ) { (index, entry) ->
+                        TimeEntryCard(
+                            entry = entry,
+                            settings = uiState.paySettings,
+                            payrollSettings = uiState.payrollPeriodSettings,
+                            shiftNumberInDay = if (isMultiShiftDay) index + 1 else null,
+                            onAddAnotherShiftOnDay = if (!isMultiShiftDay) {
+                                { openAddShiftForDate(entry.dateIso) }
+                            } else {
+                                null
+                            },
+                            onEdit = {
+                                editingEntry = entry
+                                presetDateForNewShift = null
+                                showEditor = true
+                            },
+                            onQuickEditDetails = { quickDetailsEntry = entry },
+                            onDelete = { pendingDelete = entry }
+                        )
+                    }
                 }
             }
         }
 
         FloatingActionButton(
-            onClick = {
-                editingEntry = null
-                showEditor = true
-            },
+            onClick = { openAddShiftForDate(null) },
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
@@ -231,9 +376,9 @@ fun TimeTrackerTab(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Log day")
+                Icon(Icons.Default.Add, contentDescription = "Add shift")
                 Spacer(Modifier.width(6.dp))
-                Text("Log Day", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                Text("Add Shift", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -241,38 +386,50 @@ fun TimeTrackerTab(
     if (showEditor) {
         TimeEntryEditorDialog(
             initialEntry = editingEntry,
+            presetDate = presetDateForNewShift,
+            allEntries = uiState.allEntries,
+            recentLocations = uiState.recentLocations,
             settings = uiState.paySettings,
             payrollSettings = uiState.payrollPeriodSettings,
             recurringSettings = uiState.recurringShiftSettings,
-            onDismiss = { showEditor = false },
+            onDismiss = {
+                showEditor = false
+                presetDateForNewShift = null
+            },
             onConfirm = { saved ->
                 onSaveEntry(saved)
                 showEditor = false
+                presetDateForNewShift = null
             }
         )
     }
 
-    quickNoteEntry?.let { entry ->
-        QuickDescriptionDialog(
+    quickDetailsEntry?.let { entry ->
+        QuickShiftDetailsDialog(
             entry = entry,
-            onDismiss = { quickNoteEntry = null },
-            onSave = { desc ->
-                onUpdateEntryDescription(entry.id, desc)
-                quickNoteEntry = null
+            recentLocations = uiState.recentLocations,
+            onDismiss = { quickDetailsEntry = null },
+            onSave = { loc, desc ->
+                onUpdateEntryQuickDetails(entry.id, loc, desc)
+                quickDetailsEntry = null
             }
         )
     }
 
     pendingDelete?.let { target ->
+        val isLastShiftOnDate = uiState.allEntries.count { it.dateIso == target.dateIso } <= 1
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text("Delete Time Entry?") },
+            title = { Text("Delete Shift?") },
             text = {
-                val extra = if (uiState.recurringShiftSettings.enabled) {
+                val timeStr = Formatters.formatShiftTimeRange(target.shiftStartTimeMinutes, target.shiftEndTimeMinutes)
+                    ?.let { " ($it)" }.orEmpty()
+                val locStr = if (target.location.isNotBlank()) " at ${target.location}" else ""
+                val extra = if (uiState.recurringShiftSettings.enabled && isLastShiftOnDate) {
                     "\n\nThis date will be marked as a day off so recurring shifts won't re-add it."
                 } else ""
                 Text(
-                    "Remove ${Formatters.formatDateDisplay(target.dateIso)} " +
+                    "Remove ${Formatters.formatDateDisplay(target.dateIso)}$timeStr$locStr " +
                         "(${Formatters.hours(target.straightHours)} straight, ${Formatters.hours(target.overtimeHours)} OT)?$extra"
                 )
             },
@@ -681,14 +838,69 @@ private fun BreakdownRow(
     }
 }
 
+@Composable
+private fun MultiShiftDayHeader(
+    dateIso: String,
+    shifts: List<TimeEntry>,
+    settings: PaySettings,
+    onAddAnotherShift: () -> Unit
+) {
+    val totalStraight = shifts.sumOf { it.straightHours.coerceAtLeast(0.0) }
+    val totalOt = shifts.sumOf { it.overtimeHours.coerceAtLeast(0.0) }
+    val totalHours = totalStraight + totalOt
+    val totalGross = shifts.sumOf { PayCalculator.calculateEntryBreakdown(it, settings).grossPay }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = Formatters.formatDateDisplay(dateIso),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${shifts.size} shifts · ${Formatters.hours(totalHours)} total · ${Formatters.currency(totalGross)} gross",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            TextButton(
+                onClick = onAddAnotherShift,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Shift", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TimeEntryCard(
     entry: TimeEntry,
     settings: PaySettings,
     payrollSettings: PayrollPeriodSettings,
+    shiftNumberInDay: Int? = null,
+    onAddAnotherShiftOnDay: (() -> Unit)? = null,
     onEdit: () -> Unit,
-    onQuickEditDescription: () -> Unit,
+    onQuickEditDetails: () -> Unit,
     onDelete: () -> Unit
 ) {
     val breakdown = remember(entry, settings) {
@@ -697,6 +909,9 @@ private fun TimeEntryCard(
     val hasCustomRate = entry.customRegularRate != null || entry.customOvertimeRate != null
     val isPastCutoff = remember(entry, payrollSettings) {
         PayrollPeriodCalculator.isEntryPastCutoff(entry, payrollSettings)
+    }
+    val timeRangeLabel = remember(entry.shiftStartTimeMinutes, entry.shiftEndTimeMinutes) {
+        Formatters.formatShiftTimeRange(entry.shiftStartTimeMinutes, entry.shiftEndTimeMinutes)
     }
 
     Card(
@@ -715,13 +930,41 @@ private fun TimeEntryCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = Formatters.formatDateDisplay(entry.dateIso),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (shiftNumberInDay != null) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "Shift #$shiftNumberInDay",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (timeRangeLabel != null) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = timeRangeLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = Formatters.formatDateDisplay(entry.dateIso),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         if (entry.isAutoGenerated) {
                             Spacer(Modifier.width(6.dp))
                             Surface(
@@ -740,24 +983,50 @@ private fun TimeEntryCard(
                         }
                     }
 
+                    if (entry.location.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable(onClick = onQuickEditDetails)
+                        ) {
+                            Icon(
+                                Icons.Default.LocationOn,
+                                contentDescription = "Work location",
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = entry.location,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
                     Spacer(Modifier.height(6.dp))
 
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                        ) {
-                            Text(
-                                text = "Straight ${Formatters.hours(entry.straightHours)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                        if (entry.straightHours > 0.0 || entry.overtimeHours == 0.0) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            ) {
+                                Text(
+                                    text = "Straight ${Formatters.hours(entry.straightHours)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                         if (entry.overtimeHours > 0.0) {
                             Surface(
@@ -774,13 +1043,13 @@ private fun TimeEntryCard(
                                 )
                             }
                         }
-                        if (entry.shiftEndTimeMinutes != null) {
+                        if (shiftNumberInDay == null && timeRangeLabel != null) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Text(
-                                    text = "Ended ${Formatters.formatMinutesOfDay(entry.shiftEndTimeMinutes)}",
+                                    text = timeRangeLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -841,7 +1110,7 @@ private fun TimeEntryCard(
                         IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
                             Icon(
                                 Icons.Default.Edit,
-                                contentDescription = "Edit entry",
+                                contentDescription = "Edit shift",
                                 modifier = Modifier.size(18.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -849,7 +1118,7 @@ private fun TimeEntryCard(
                         IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
                             Icon(
                                 Icons.Default.DeleteOutline,
-                                contentDescription = "Delete entry",
+                                contentDescription = "Delete shift",
                                 modifier = Modifier.size(18.dp),
                                 tint = MaterialTheme.colorScheme.error
                             )
@@ -858,43 +1127,71 @@ private fun TimeEntryCard(
                 }
             }
 
-            // Dedicated Work Description footer at the bottom of every shift card (max 250 chars)
+            // Dedicated Work Description + quick "+ Shift" footer at the bottom of every shift card
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                    .clickable(onClick = onQuickEditDescription)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.Top
+                    .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.Notes,
-                    contentDescription = "Shift description",
+                Row(
                     modifier = Modifier
-                        .padding(top = 2.dp)
-                        .size(16.dp),
-                    tint = if (entry.notes.isNotBlank()) {
-                        MaterialTheme.colorScheme.primary
+                        .weight(1f)
+                        .clickable(onClick = onQuickEditDetails)
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Notes,
+                        contentDescription = "Shift description",
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(16.dp),
+                        tint = if (entry.notes.isNotBlank()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    if (entry.notes.isNotBlank()) {
+                        Text(
+                            text = entry.notes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        Text(
+                            text = if (entry.location.isBlank()) {
+                                "Tap to add location or shift notes..."
+                            } else {
+                                "Add shift description / what you did..."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
-                )
-                Spacer(Modifier.width(8.dp))
-                if (entry.notes.isNotBlank()) {
-                    Text(
-                        text = entry.notes,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                } else {
-                    Text(
-                        text = "Add shift description / what you did today...",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
+                }
+
+                if (onAddAnotherShiftOnDay != null) {
+                    TextButton(
+                        onClick = onAddAnotherShiftOnDay,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            text = "Shift",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -932,7 +1229,7 @@ private fun EmptyLogCard(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Tap Log Day to record your straight time and overtime hours.",
+                text = "Tap Add Shift to record straight time, overtime, location, and shift hours.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -941,7 +1238,7 @@ private fun EmptyLogCard(
                 TextButton(onClick = onLogFirstDay) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
-                    Text("Log Day")
+                    Text("Add Shift")
                 }
                 if (recurringEnabled) {
                     OutlinedButton(onClick = onFillRecurring) {
@@ -955,12 +1252,17 @@ private fun EmptyLogCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun QuickDescriptionDialog(
+private fun QuickShiftDetailsDialog(
     entry: TimeEntry,
+    recentLocations: List<String>,
     onDismiss: () -> Unit,
-    onSave: (String) -> Unit
+    onSave: (String, String) -> Unit
 ) {
+    var location by remember(entry.id) {
+        mutableStateOf(entry.location.take(MAX_SHIFT_LOCATION_LENGTH))
+    }
     var description by remember(entry.id) {
         mutableStateOf(entry.notes.take(MAX_SHIFT_DESCRIPTION_LENGTH))
     }
@@ -969,35 +1271,73 @@ private fun QuickDescriptionDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
-                Text("Shift Description")
+                Text("Location & Shift Notes")
+                val timePart = Formatters.formatShiftTimeRange(entry.shiftStartTimeMinutes, entry.shiftEndTimeMinutes)
+                    ?.let { " · $it" }.orEmpty()
                 Text(
-                    text = Formatters.formatDateDisplay(entry.dateIso),
+                    text = "${Formatters.formatDateDisplay(entry.dateIso)}$timePart",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
         text = {
-            OutlinedTextField(
-                value = description,
-                onValueChange = { input -> description = input.take(MAX_SHIFT_DESCRIPTION_LENGTH) },
-                label = { Text("What did you work on?") },
-                placeholder = { Text("Write a quick summary of what you did this shift...") },
-                minLines = 3,
-                maxLines = 6,
-                supportingText = {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = location,
+                    onValueChange = { input -> location = input.take(MAX_SHIFT_LOCATION_LENGTH) },
+                    label = { Text("Work Location") },
+                    placeholder = { Text("Job site, building, or address...") },
+                    leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (location.isNotEmpty()) {
+                            IconButton(onClick = { location = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear location", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (recentLocations.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text("${description.length} / $MAX_SHIFT_DESCRIPTION_LENGTH")
+                        recentLocations.take(6).forEach { recent ->
+                            AssistChip(
+                                onClick = { location = recent },
+                                label = { Text(recent, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
+                        }
                     }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
+                }
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { input -> description = input.take(MAX_SHIFT_DESCRIPTION_LENGTH) },
+                    label = { Text("What did you work on?") },
+                    placeholder = { Text("Write a quick summary of what you did this shift...") },
+                    minLines = 3,
+                    maxLines = 6,
+                    supportingText = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Text("${description.length} / $MAX_SHIFT_DESCRIPTION_LENGTH")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(description) }) {
+            TextButton(onClick = { onSave(location, description) }) {
                 Text("Save", fontWeight = FontWeight.Bold)
             }
         },
@@ -1011,26 +1351,60 @@ private fun QuickDescriptionDialog(
 @Composable
 private fun TimeEntryEditorDialog(
     initialEntry: TimeEntry?,
+    presetDate: LocalDate?,
+    allEntries: List<TimeEntry>,
+    recentLocations: List<String>,
     settings: PaySettings,
     payrollSettings: PayrollPeriodSettings,
     recurringSettings: RecurringShiftSettings,
     onDismiss: () -> Unit,
     onConfirm: (TimeEntry) -> Unit
 ) {
-    var selectedDate by remember {
-        mutableStateOf(
-            initialEntry?.dateIso?.let { PayCalculator.parseDateOrNull(it) } ?: LocalDate.now()
-        )
+    val startDate = remember(initialEntry, presetDate) {
+        initialEntry?.dateIso?.let { PayCalculator.parseDateOrNull(it) }
+            ?: presetDate
+            ?: LocalDate.now()
     }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showEndTimePicker by remember { mutableStateOf(false) }
+    val existingOnInitialDate = remember(startDate, allEntries, initialEntry) {
+        allEntries.filter { it.dateIso == startDate.toString() && it.id != initialEntry?.id }
+    }
+    val startingAsExtraShift = initialEntry == null && existingOnInitialDate.isNotEmpty()
 
-    val defaultStraight = if (recurringSettings.enabled && recurringSettings.straightHours > 0) {
+    var selectedDate by remember { mutableStateOf(startDate) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var pickingTimeTarget by remember { mutableStateOf<String?>(null) }
+
+    val defaultStraight = if (startingAsExtraShift) {
+        "0"
+    } else if (recurringSettings.enabled && recurringSettings.straightHours > 0) {
         Formatters.decimalInput(recurringSettings.straightHours)
     } else {
         "7"
     }
 
+    val suggestedStartMins: Int? = remember(initialEntry, startingAsExtraShift, existingOnInitialDate, recurringSettings) {
+        when {
+            initialEntry != null -> initialEntry.shiftStartTimeMinutes
+            startingAsExtraShift -> {
+                val lastEnd = existingOnInitialDate.mapNotNull { it.shiftEndTimeMinutes }.maxOrNull()
+                when {
+                    lastEnd == null || lastEnd <= 15 * 60 -> 17 * 60 // 5:00 PM evening shift default
+                    else -> (lastEnd + 60) % (24 * 60)
+                }
+            }
+            else -> recurringSettings.defaultStartTimeMinutes
+        }
+    }
+    val suggestedEndMins: Int? = remember(initialEntry, startingAsExtraShift, recurringSettings) {
+        when {
+            initialEntry != null -> initialEntry.shiftEndTimeMinutes
+            startingAsExtraShift -> null // User taps End Time to compute exact hours
+            else -> recurringSettings.defaultEndTimeMinutes
+        }
+    }
+
+    var startTimeMinutes by remember { mutableStateOf(suggestedStartMins) }
+    var endTimeMinutes by remember { mutableStateOf(suggestedEndMins) }
     var straightText by remember {
         mutableStateOf(
             if (initialEntry != null) Formatters.decimalInput(initialEntry.straightHours) else defaultStraight
@@ -1041,8 +1415,11 @@ private fun TimeEntryEditorDialog(
             if (initialEntry != null) Formatters.decimalInput(initialEntry.overtimeHours) else "0"
         )
     }
-    var endTimeMinutes by remember {
-        mutableStateOf(initialEntry?.shiftEndTimeMinutes ?: payrollSettings.cutoffMinutesOfDay)
+    var location by remember {
+        mutableStateOf(
+            (initialEntry?.location ?: if (startingAsExtraShift) "" else recurringSettings.defaultLocation)
+                .take(MAX_SHIFT_LOCATION_LENGTH)
+        )
     }
     var assignNextPayroll by remember {
         mutableStateOf(initialEntry?.assignToNextPayroll ?: false)
@@ -1060,9 +1437,19 @@ private fun TimeEntryEditorDialog(
         mutableStateOf((initialEntry?.notes ?: "").take(MAX_SHIFT_DESCRIPTION_LENGTH))
     }
 
+    val existingCountOnSelectedDate = remember(selectedDate, allEntries, initialEntry) {
+        allEntries.count { it.dateIso == selectedDate.toString() && it.id != initialEntry?.id }
+    }
     val isCutoffDay = PayrollPeriodCalculator.isCutoffDay(selectedDate.toString(), payrollSettings)
-    val endTimePastCutoff = endTimeMinutes > payrollSettings.cutoffMinutesOfDay
+    val crossesMidnight = PayrollPeriodCalculator.crossesMidnight(startTimeMinutes, endTimeMinutes)
+    val endTimePastCutoff = (endTimeMinutes != null && endTimeMinutes!! > payrollSettings.cutoffMinutesOfDay) || crossesMidnight
     val effectiveNextPayroll = assignNextPayroll || (isCutoffDay && endTimePastCutoff)
+
+    val computedDurationHours = remember(startTimeMinutes, endTimeMinutes) {
+        val s = startTimeMinutes
+        val e = endTimeMinutes
+        if (s != null && e != null) PayrollPeriodCalculator.shiftDurationHours(s, e) else null
+    }
 
     val straightVal = straightText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
     val otVal = overtimeText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
@@ -1070,9 +1457,15 @@ private fun TimeEntryEditorDialog(
     val effectiveOt = if (overrideRates) customOtRateText.toDoubleOrNull() ?: settings.effectiveOvertimeRate else settings.effectiveOvertimeRate
     val previewGross = straightVal * effectiveReg + otVal * effectiveOt
 
+    val dialogTitle = when {
+        initialEntry != null -> "Edit Shift"
+        existingCountOnSelectedDate > 0 -> "Add Shift #${existingCountOnSelectedDate + 1}"
+        else -> "Add Shift"
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initialEntry == null) "Log Daily Shift" else "Edit Daily Shift") },
+        title = { Text(dialogTitle) },
         text = {
             Column(
                 modifier = Modifier
@@ -1080,6 +1473,7 @@ private fun TimeEntryEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Date selector bar
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1110,6 +1504,122 @@ private fun TimeEntryEditorDialog(
                     }
                 }
 
+                if (initialEntry == null && existingCountOnSelectedDate > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "$existingCountOnSelectedDate shift${if (existingCountOnSelectedDate == 1) "" else "s"} already logged on this day — adding Shift #${existingCountOnSelectedDate + 1}.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                // Shift Start & End Time card (always accessible — supports multi-shift & overnight!)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.AccessTime,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Shift Time (Optional)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            if (startTimeMinutes != null || endTimeMinutes != null) {
+                                TextButton(
+                                    onClick = {
+                                        startTimeMinutes = null
+                                        endTimeMinutes = null
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Clear", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { pickingTimeTarget = "start" },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = startTimeMinutes?.let { "In ${Formatters.formatMinutesOfDay(it)}" } ?: "Set Start",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { pickingTimeTarget = "end" },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = endTimeMinutes?.let { "Out ${Formatters.formatMinutesOfDay(it)}" } ?: "Set End",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+
+                        if (computedDurationHours != null && computedDurationHours > 0.0) {
+                            val durLabel = Formatters.hours(computedDurationHours) +
+                                if (crossesMidnight) " (overnight)" else ""
+                            Text(
+                                text = "Calculated duration: $durLabel — tap to fill hours:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                AssistChip(
+                                    onClick = {
+                                        straightText = Formatters.decimalInput(computedDurationHours)
+                                        overtimeText = "0"
+                                    },
+                                    label = { Text("Fill ${Formatters.hours(computedDurationHours)} Straight", maxLines = 1, softWrap = false) }
+                                )
+                                AssistChip(
+                                    onClick = {
+                                        straightText = "0"
+                                        overtimeText = Formatters.decimalInput(computedDurationHours)
+                                    },
+                                    label = { Text("Fill ${Formatters.hours(computedDurationHours)} OT", maxLines = 1, softWrap = false) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Payroll cutoff day notice
                 AnimatedVisibility(visible = isCutoffDay) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -1118,7 +1628,7 @@ private fun TimeEntryEditorDialog(
                     ) {
                         Column(
                             modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = "Payroll Cutoff Day (${Formatters.formatTimeOfDay(payrollSettings.cutoffHour, payrollSettings.cutoffMinute)})",
@@ -1132,37 +1642,60 @@ private fun TimeEntryEditorDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Ended at: ${Formatters.formatMinutesOfDay(endTimeMinutes)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                                TextButton(onClick = { showEndTimePicker = true }) {
-                                    Icon(Icons.Default.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Change")
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Past cutoff → Next payroll",
+                                    text = if (crossesMidnight) {
+                                        "Overnight past cutoff → Next payroll"
+                                    } else {
+                                        "Past cutoff → Next payroll"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.weight(1f)
                                 )
                                 Switch(
                                     checked = effectiveNextPayroll,
                                     onCheckedChange = { checked ->
                                         assignNextPayroll = checked
-                                        if (!checked && endTimeMinutes > payrollSettings.cutoffMinutesOfDay) {
+                                        if (!checked && endTimePastCutoff) {
                                             endTimeMinutes = payrollSettings.cutoffMinutesOfDay
+                                            if (startTimeMinutes != null && startTimeMinutes!! > payrollSettings.cutoffMinutesOfDay) {
+                                                startTimeMinutes = null
+                                            }
                                         }
                                     }
                                 )
                             }
+                        }
+                    }
+                }
+
+                // Work Location field + recent location quick-picks
+                OutlinedTextField(
+                    value = location,
+                    onValueChange = { input -> location = input.take(MAX_SHIFT_LOCATION_LENGTH) },
+                    label = { Text("Work Location (optional)") },
+                    placeholder = { Text("Job site, address, or building...") },
+                    leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (location.isNotEmpty()) {
+                            IconButton(onClick = { location = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear location", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (recentLocations.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        recentLocations.take(6).forEach { recent ->
+                            AssistChip(
+                                onClick = { location = recent },
+                                label = { Text(recent, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
                         }
                     }
                 }
@@ -1177,7 +1710,7 @@ private fun TimeEntryEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("7", "8", "10", "12").forEach { preset ->
+                    listOf("0", "7", "8", "10").forEach { preset ->
                         AssistChip(onClick = { straightText = preset }, label = { Text("${preset}h") })
                     }
                 }
@@ -1192,7 +1725,7 @@ private fun TimeEntryEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("0", "1.5", "2", "4").forEach { preset ->
+                    listOf("0", "2", "4", "6", "8").forEach { preset ->
                         AssistChip(onClick = { overtimeText = preset }, label = { Text("${preset}h OT") })
                     }
                 }
@@ -1203,7 +1736,7 @@ private fun TimeEntryEditorDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Custom rates for this day", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text("Custom rates for this shift", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                         Text(
                             text = "Default: ${Formatters.currency(settings.regularHourlyRate)} / ${Formatters.currency(settings.effectiveOvertimeRate)} OT",
                             style = MaterialTheme.typography.labelSmall,
@@ -1243,7 +1776,7 @@ private fun TimeEntryEditorDialog(
                     value = notes,
                     onValueChange = { input -> notes = input.take(MAX_SHIFT_DESCRIPTION_LENGTH) },
                     label = { Text("Shift Description / Notes") },
-                    placeholder = { Text("What did you work on today?") },
+                    placeholder = { Text("What did you work on this shift?") },
                     minLines = 2,
                     maxLines = 5,
                     supportingText = {
@@ -1270,7 +1803,7 @@ private fun TimeEntryEditorDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Day Gross Pay",
+                            text = "Shift Gross Pay",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -1300,8 +1833,10 @@ private fun TimeEntryEditorDialog(
                         customRegularRate = if (overrideRates) customRegRateText.toDoubleOrNull() else null,
                         customOvertimeRate = if (overrideRates) customOtRateText.toDoubleOrNull() else null,
                         notes = notes.trim().take(MAX_SHIFT_DESCRIPTION_LENGTH),
-                        shiftEndTimeMinutes = if (isCutoffDay) endTimeMinutes else initialEntry?.shiftEndTimeMinutes,
-                        assignToNextPayroll = if (isCutoffDay) assignNextPayroll else false,
+                        location = location.trim().take(MAX_SHIFT_LOCATION_LENGTH),
+                        shiftStartTimeMinutes = startTimeMinutes,
+                        shiftEndTimeMinutes = endTimeMinutes,
+                        assignToNextPayroll = if (isCutoffDay) effectiveNextPayroll else false,
                         isAutoGenerated = false
                     )
                     onConfirm(saved)
@@ -1332,16 +1867,29 @@ private fun TimeEntryEditorDialog(
         ) { DatePicker(state = pickerState) }
     }
 
-    if (showEndTimePicker) {
+    pickingTimeTarget?.let { target ->
+        val defaultMins = if (target == "start") {
+            startTimeMinutes ?: (if (existingCountOnSelectedDate > 0) 17 * 60 else 7 * 60)
+        } else {
+            endTimeMinutes ?: (startTimeMinutes?.let { (it + 7 * 60) % (24 * 60) } ?: 14 * 60)
+        }
         TimePickerDialogWrapper(
-            initialHour = endTimeMinutes / 60,
-            initialMinute = endTimeMinutes % 60,
-            title = "Shift End Time",
-            onDismiss = { showEndTimePicker = false },
+            initialHour = defaultMins / 60,
+            initialMinute = defaultMins % 60,
+            title = if (target == "start") "Shift Start Time" else "Shift End Time",
+            onDismiss = { pickingTimeTarget = null },
             onConfirm = { h, m ->
-                endTimeMinutes = h * 60 + m
-                assignNextPayroll = endTimeMinutes > payrollSettings.cutoffMinutesOfDay
-                showEndTimePicker = false
+                val picked = h * 60 + m
+                if (target == "start") {
+                    startTimeMinutes = picked
+                } else {
+                    endTimeMinutes = picked
+                    if (isCutoffDay) {
+                        val overnight = PayrollPeriodCalculator.crossesMidnight(startTimeMinutes, picked)
+                        assignNextPayroll = overnight || picked > payrollSettings.cutoffMinutesOfDay
+                    }
+                }
+                pickingTimeTarget = null
             }
         )
     }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.shiftpay.timetracker.domain.PayCalculator
 import com.shiftpay.timetracker.domain.PayrollPeriodCalculator
 import com.shiftpay.timetracker.model.MAX_SHIFT_DESCRIPTION_LENGTH
+import com.shiftpay.timetracker.model.MAX_SHIFT_LOCATION_LENGTH
 import com.shiftpay.timetracker.model.PayrollCycleType
 import com.shiftpay.timetracker.model.PayrollPeriodSettings
 import com.shiftpay.timetracker.model.RecurringShiftSettings
@@ -319,9 +321,11 @@ fun RecurringShiftSettingsDialog(
     var selectedDays by remember { mutableStateOf(initial.daysOfWeek) }
     var straightText by remember { mutableStateOf(Formatters.decimalInput(initial.straightHours)) }
     var overtimeText by remember { mutableStateOf(Formatters.decimalInput(initial.overtimeHours)) }
+    var defaultStartMins by remember { mutableIntStateOf(initial.defaultStartTimeMinutes) }
     var defaultEndMins by remember { mutableIntStateOf(initial.defaultEndTimeMinutes) }
+    var defaultLocation by remember { mutableStateOf(initial.defaultLocation.take(MAX_SHIFT_LOCATION_LENGTH)) }
     var defaultDesc by remember { mutableStateOf(initial.defaultDescription.take(MAX_SHIFT_DESCRIPTION_LENGTH)) }
-    var showEndTimePicker by remember { mutableStateOf(false) }
+    var pickingTimeTarget by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -407,24 +411,48 @@ fun RecurringShiftSettingsDialog(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Default Shift End Time", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                        Text(
-                            "Used on cutoff days (e.g. Wed 2:00 PM)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton(onClick = { showEndTimePicker = true }) {
-                        Text(Formatters.formatMinutesOfDay(defaultEndMins), maxLines = 1, softWrap = false)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Default Shift Hours (Start – End)",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { pickingTimeTarget = "start" },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "Start ${Formatters.formatMinutesOfDay(defaultStartMins)}",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { pickingTimeTarget = "end" },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "End ${Formatters.formatMinutesOfDay(defaultEndMins)}",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
+
+                OutlinedTextField(
+                    value = defaultLocation,
+                    onValueChange = { defaultLocation = it.take(MAX_SHIFT_LOCATION_LENGTH) },
+                    label = { Text("Default Work Location (optional)") },
+                    placeholder = { Text("e.g., Main Shop, Tower B...") },
+                    leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 OutlinedTextField(
                     value = defaultDesc,
@@ -445,7 +473,7 @@ fun RecurringShiftSettingsDialog(
                 )
 
                 Text(
-                    text = "Tip: You can always edit any auto-logged day (to add overtime or write notes) or delete a day off — deleted days won't be re-added.",
+                    text = "Tip: You can add extra shifts on any day (tap + Shift), edit overtime/location, or delete a day off — deleted days won't be re-added.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -459,7 +487,9 @@ fun RecurringShiftSettingsDialog(
                         daysOfWeek = selectedDays.ifEmpty { setOf(1, 2, 3, 4, 5) },
                         straightHours = straightText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 7.0,
                         overtimeHours = overtimeText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+                        defaultStartTimeMinutes = defaultStartMins,
                         defaultEndTimeMinutes = defaultEndMins,
+                        defaultLocation = defaultLocation.trim().take(MAX_SHIFT_LOCATION_LENGTH),
                         defaultDescription = defaultDesc.trim().take(MAX_SHIFT_DESCRIPTION_LENGTH),
                         startDateIso = initial.startDateIso ?: LocalDate.now().toString()
                     )
@@ -474,15 +504,20 @@ fun RecurringShiftSettingsDialog(
         }
     )
 
-    if (showEndTimePicker) {
+    pickingTimeTarget?.let { target ->
+        val mins = if (target == "start") defaultStartMins else defaultEndMins
         TimePickerDialogWrapper(
-            initialHour = defaultEndMins / 60,
-            initialMinute = defaultEndMins % 60,
-            title = "Default Shift End Time",
-            onDismiss = { showEndTimePicker = false },
+            initialHour = mins / 60,
+            initialMinute = mins % 60,
+            title = if (target == "start") "Default Shift Start Time" else "Default Shift End Time",
+            onDismiss = { pickingTimeTarget = null },
             onConfirm = { h, m ->
-                defaultEndMins = h * 60 + m
-                showEndTimePicker = false
+                if (target == "start") {
+                    defaultStartMins = h * 60 + m
+                } else {
+                    defaultEndMins = h * 60 + m
+                }
+                pickingTimeTarget = null
             }
         )
     }

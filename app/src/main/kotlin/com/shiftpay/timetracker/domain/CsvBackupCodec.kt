@@ -35,7 +35,10 @@ object CsvBackupCodec {
         "NY State Tax",
         "FICA & NY Statutory",
         "Union Dues",
-        "Other Deductions"
+        "Other Deductions",
+        "Shift Start",
+        "Shift End",
+        "Location"
     )
 
     fun exportToCsv(entries: List<TimeEntry>, settings: PaySettings): String {
@@ -43,7 +46,11 @@ object CsvBackupCodec {
         sb.append(UTF8_BOM)
         sb.appendLine(HEADER_COLUMNS.joinToString(","))
 
-        val sorted = entries.sortedBy { it.dateIso }
+        val sorted = entries.sortedWith(
+            compareBy<TimeEntry> { it.dateIso }
+                .thenBy { it.shiftStartTimeMinutes ?: it.shiftEndTimeMinutes ?: Int.MAX_VALUE }
+                .thenBy { it.shiftEndTimeMinutes ?: Int.MAX_VALUE }
+        )
 
         var sumStraightHrs = 0.0
         var sumOtHrs = 0.0
@@ -102,7 +109,10 @@ object CsvBackupCodec {
                 fmt2(daySummary.stateTaxAmount),
                 fmt2(statutory),
                 fmt2(daySummary.unionDuesAmount),
-                fmt2(other)
+                fmt2(other),
+                formatCsvTime(entry.shiftStartTimeMinutes),
+                formatCsvTime(entry.shiftEndTimeMinutes),
+                escapeCsv(entry.location)
             )
             sb.appendLine(row.joinToString(","))
         }
@@ -127,7 +137,10 @@ object CsvBackupCodec {
                 fmt2(sumStateTax),
                 fmt2(sumStatutory),
                 fmt2(sumUnion),
-                fmt2(sumOther)
+                fmt2(sumOther),
+                "",
+                "",
+                ""
             )
             sb.appendLine(totalRow.joinToString(","))
         }
@@ -167,6 +180,9 @@ object CsvBackupCodec {
             val customReg = if (customOverride) cols.getOrNull(3)?.trim()?.toDoubleOrNull() else null
             val customOt = if (customOverride) cols.getOrNull(4)?.trim()?.toDoubleOrNull() else null
             val notes = cols.getOrNull(14)?.trim().orEmpty()
+            val shiftStart = parseCsvTime(cols.getOrNull(19))
+            val shiftEnd = parseCsvTime(cols.getOrNull(20))
+            val location = cols.getOrNull(21)?.trim().orEmpty()
 
             entries.add(
                 TimeEntry(
@@ -175,7 +191,10 @@ object CsvBackupCodec {
                     overtimeHours = overtimeHours.coerceAtLeast(0.0),
                     customRegularRate = customReg,
                     customOvertimeRate = customOt,
-                    notes = notes
+                    notes = notes,
+                    location = location,
+                    shiftStartTimeMinutes = shiftStart,
+                    shiftEndTimeMinutes = shiftEnd
                 )
             )
         }
@@ -184,6 +203,23 @@ object CsvBackupCodec {
     }
 
     private fun fmt2(value: Double): String = "%.2f".format(Locale.US, value)
+
+    private fun formatCsvTime(minutes: Int?): String {
+        if (minutes == null) return ""
+        val clamped = minutes.coerceIn(0, 23 * 60 + 59)
+        return "%02d:%02d".format(Locale.US, clamped / 60, clamped % 60)
+    }
+
+    private fun parseCsvTime(raw: String?): Int? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        val parts = text.split(":")
+        if (parts.size != 2) return null
+        val h = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        if (h !in 0..23 || m !in 0..59) return null
+        return h * 60 + m
+    }
 
     private fun escapeCsv(field: String): String {
         val needsQuoting = field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r')

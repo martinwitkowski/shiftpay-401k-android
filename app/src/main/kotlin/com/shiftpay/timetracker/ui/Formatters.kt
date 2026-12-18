@@ -1,8 +1,12 @@
 package com.shiftpay.timetracker.ui
 
+import com.shiftpay.timetracker.domain.PayrollWindow
 import java.text.NumberFormat
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.abs
 
@@ -18,7 +22,9 @@ object Formatters {
 
     private val displayDateFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.US)
     private val shortDateFormatter = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
+    private val compactMonthDayFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
     private val timestampFormatter = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US)
+    private val timeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
 
     fun currency(amount: Double): String = currencyFormat.format(amount)
 
@@ -74,5 +80,34 @@ object Formatters {
                 .atZone(java.time.ZoneId.systemDefault())
                 .format(timestampFormatter)
         }.getOrDefault("")
+    }
+
+    fun formatTimeOfDay(hour: Int, minute: Int): String {
+        val time = LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+        return time.format(timeFormatter)
+    }
+
+    fun formatMinutesOfDay(minutes: Int): String {
+        val clamped = minutes.coerceIn(0, 23 * 60 + 59)
+        return formatTimeOfDay(clamped / 60, clamped % 60)
+    }
+
+    fun formatPayrollRange(window: PayrollWindow): String {
+        val startDate = window.startDateTime.toLocalDate().format(compactMonthDayFormatter)
+        val endDate = window.endDateTime.toLocalDate().format(compactMonthDayFormatter)
+        val endTime = window.endDateTime.toLocalTime().format(timeFormatter)
+        return if (window.isCustomRange) {
+            "$startDate – $endDate ($endTime)"
+        } else {
+            "$startDate – $endDate ($endTime cutoff)"
+        }
+    }
+
+    fun dayOfWeekShort(isoDay: Int): String {
+        return DayOfWeek.of(isoDay.coerceIn(1, 7)).getDisplayName(TextStyle.SHORT, Locale.US)
+    }
+
+    fun dayOfWeekFull(isoDay: Int): String {
+        return DayOfWeek.of(isoDay.coerceIn(1, 7)).getDisplayName(TextStyle.FULL, Locale.US)
     }
 }

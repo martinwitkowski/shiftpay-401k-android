@@ -3,10 +3,10 @@ package com.shiftpay.timetracker.domain
 import com.shiftpay.timetracker.model.DeductionMode
 import com.shiftpay.timetracker.model.PayPeriodFilter
 import com.shiftpay.timetracker.model.PaySettings
+import com.shiftpay.timetracker.model.PayrollPeriodSettings
 import com.shiftpay.timetracker.model.TimeEntry
-import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.temporal.TemporalAdjusters
+import java.time.LocalDateTime
 
 data class EntryPayBreakdown(
     val effectiveRegularRate: Double,
@@ -58,22 +58,22 @@ object PayCalculator {
     fun filterEntries(
         entries: List<TimeEntry>,
         filter: PayPeriodFilter,
-        today: LocalDate = LocalDate.now()
+        payrollSettings: PayrollPeriodSettings = PayrollPeriodSettings(),
+        payrollOffset: Int = 0,
+        now: LocalDateTime = LocalDateTime.now()
     ): List<TimeEntry> {
-        val sorted = entries.sortedByDescending { it.dateIso }
+        val sorted = entries.sortedWith(
+            compareByDescending<TimeEntry> { it.dateIso }
+                .thenByDescending { it.assignToNextPayroll }
+                .thenByDescending { it.shiftEndTimeMinutes ?: 0 }
+        )
+        val today = now.toLocalDate()
         return when (filter) {
             PayPeriodFilter.ALL_TIME -> sorted
-            PayPeriodFilter.THIS_WEEK -> {
-                val weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                val weekEnd = weekStart.plusDays(6)
+            PayPeriodFilter.PAYROLL_PERIOD -> {
+                val window = PayrollPeriodCalculator.resolveWindow(payrollSettings, payrollOffset, now)
                 sorted.filter { entry ->
-                    parseDateOrNull(entry.dateIso)?.let { d -> !d.isBefore(weekStart) && !d.isAfter(weekEnd) } == true
-                }
-            }
-            PayPeriodFilter.BI_WEEKLY -> {
-                val start = today.minusDays(13)
-                sorted.filter { entry ->
-                    parseDateOrNull(entry.dateIso)?.let { d -> !d.isBefore(start) && !d.isAfter(today) } == true
+                    PayrollPeriodCalculator.isEntryInWindow(entry, window, payrollSettings)
                 }
             }
             PayPeriodFilter.THIS_MONTH -> {

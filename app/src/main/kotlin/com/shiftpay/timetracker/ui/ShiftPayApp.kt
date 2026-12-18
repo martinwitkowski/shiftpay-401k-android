@@ -96,7 +96,13 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
             AppTab.TIME_LOG -> TimeTrackerTab(
                 uiState = uiState,
                 onSelectFilter = viewModel::selectFilter,
+                onStepPayrollPeriod = viewModel::stepPayrollPeriod,
+                onResetPayrollToCurrent = viewModel::resetPayrollPeriodToCurrent,
+                onUpdatePayrollSettings = viewModel::updatePayrollPeriodSettings,
+                onUpdateRecurringSettings = viewModel::updateRecurringShiftSettings,
+                onFillRecurringForPayroll = viewModel::fillRecurringForActivePayroll,
                 onSaveEntry = viewModel::upsertTimeEntry,
+                onUpdateEntryDescription = viewModel::updateEntryDescription,
                 onDeleteEntry = viewModel::deleteTimeEntry,
                 modifier = contentModifier
             )

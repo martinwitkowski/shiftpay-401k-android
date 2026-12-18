@@ -6,6 +6,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.shiftpay.timetracker.domain.RecurringShiftGenerator
 import java.util.concurrent.TimeUnit
 
 class DailyBackupWorker(
@@ -15,7 +16,18 @@ class DailyBackupWorker(
 
     override suspend fun doWork(): Result {
         val storage = FileShiftPayStorage(applicationContext)
-        val state = storage.load()
+        var state = storage.load()
+
+        // Generate any due recurring shifts automatically even if the user hasn't opened the app today
+        val generated = RecurringShiftGenerator.generateMissingEntries(
+            existingEntries = state.entries,
+            settings = state.recurringShiftSettings
+        )
+        if (generated.isNotEmpty()) {
+            state = state.copy(entries = state.entries + generated)
+            storage.save(state)
+        }
+
         if (!state.backupSettings.dailyBackupEnabled) {
             return Result.success()
         }

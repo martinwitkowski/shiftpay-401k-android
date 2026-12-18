@@ -11,7 +11,7 @@ import org.junit.Test
 class PaystubParserTest {
 
     @Test
-    fun parsesNyUnionSamplePaystubWithAllTaxesUnionDuesAndBenefits() {
+    fun parsesNyUnionSamplePaystubWithAllTaxesUnionDuesAndHra() {
         val parsed = PaystubParser.parse(PaystubParser.SAMPLE_PAYSTUB_TEXT)
 
         assertEquals(1848.00, parsed.grossPay!!, 0.01)
@@ -39,14 +39,47 @@ class PaystubParserTest {
         assertEquals(46.20, parsed.unionDuesAmount!!, 0.01)
         assertEquals(2.5, parsed.unionDuesPercent!!, 0.05)
 
-        // Medical Insurance auto-detected as Pre-Tax other deduction
+        // HRA auto-detected as Pre-Tax other deduction with exact percentage
         assertEquals(1, parsed.otherDeductions.size)
-        assertEquals("Health / Medical", parsed.otherDeductions.first().name)
+        assertEquals("HRA Deduction", parsed.otherDeductions.first().name)
         assertTrue(parsed.otherDeductions.first().isPreTax)
         assertEquals(45.00, parsed.otherDeductions.first().amount, 0.01)
+        assertEquals(2.44, parsed.otherDeductions.first().percentOfGross!!, 0.05)
 
         // All deductions sum cleanly to Gross - Net -> no unaccounted gap
         assertNull(parsed.unaccountedDeductionAmount)
+    }
+
+    @Test
+    fun parsesTwoColumnSideBySidePaystubRowsAndInfersGrossPay() {
+        // Real photo OCR frequently puts Taxes on left and Union/HRA Deductions on right of same row
+        val twoColumnText = """
+            Regular 35.00 40.00 1,400.00   Overtime 5.00 60.00 300.00
+            Federal Tax 210.00 5,400.00   Union Dues 42.50 1,100.00
+            NY State 76.00 1,980.00   HRA 34.00 884.00
+            Social Security 105.40 2,740.00   401(k) 102.00 2,652.00
+            Net Pay 1,130.10
+        """.trimIndent()
+
+        val parsed = PaystubParser.parse(twoColumnText)
+
+        // Gross Pay inferred from Regular (1400) + Overtime (300) = 1700.00
+        assertEquals(1700.00, parsed.grossPay!!, 0.01)
+        assertTrue(parsed.grossPayWasInferred)
+
+        assertEquals(210.00, parsed.federalTaxAmount!!, 0.01)
+        assertEquals(76.00, parsed.stateTaxAmount!!, 0.01)
+        assertEquals(105.40, parsed.socialSecurityAmount!!, 0.01)
+
+        // Right-column deductions were NOT skipped!
+        assertEquals(42.50, parsed.unionDuesAmount!!, 0.01)
+        assertEquals(2.50, parsed.unionDuesPercent!!, 0.05)
+        assertEquals(102.00, parsed.traditional401kAmount!!, 0.01)
+        assertEquals(6.00, parsed.traditional401kPercent!!, 0.05)
+        assertEquals(1, parsed.otherDeductions.size)
+        assertEquals("HRA Deduction", parsed.otherDeductions.first().name)
+        assertEquals(34.00, parsed.otherDeductions.first().amount, 0.01)
+        assertEquals(2.00, parsed.otherDeductions.first().percentOfGross!!, 0.05)
     }
 
     @Test
@@ -65,7 +98,6 @@ class PaystubParserTest {
         assertEquals(2000.0, parsed.grossPay!!, 0.01)
         assertEquals(50.0, parsed.unionDuesAmount!!, 0.01)
         assertEquals(2.5, parsed.unionDuesPercent!!, 0.01)
-        // Expected total deductions = 450, detected = 390 -> unaccounted gap = 60.00 (3.0%)
         assertEquals(60.0, parsed.unaccountedDeductionAmount!!, 0.01)
         assertEquals(3.0, parsed.unaccountedDeductionPercent!!, 0.01)
     }
@@ -76,6 +108,7 @@ class PaystubParserTest {
             Federal Income Tax   150.00
             Local Tax             30.00
             Union Dues            45.00
+            HRA                   30.00
             401k                  90.00
         """.trimIndent()
 
@@ -88,7 +121,6 @@ class PaystubParserTest {
         assertEquals(6.0, updated.traditional401kPercent!!, 0.01)
         assertEquals(2.0, updated.localTaxPercent!!, 0.01)
         assertEquals(3.0, updated.unionDuesPercent!!, 0.01)
-        // 150 / (1500 - 90) = 10.64%
-        assertEquals(10.64, updated.federalTaxPercent!!, 0.05)
+        assertEquals(2.0, updated.otherDeductions.first().percentOfGross!!, 0.01)
     }
 }

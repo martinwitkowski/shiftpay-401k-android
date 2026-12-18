@@ -553,13 +553,19 @@ class ShiftPayViewModel(
         _uiState.update { it.copy(scannedPaystub = null, scanError = null) }
     }
 
-    fun addCustomDeduction(deduction: CustomDeduction) {
+    fun upsertCustomDeduction(deduction: CustomDeduction) {
         val current = _uiState.value.paySettings.customDeductions
-        val updated = _uiState.value.paySettings.copy(customDeductions = current + deduction)
+        val exists = current.any { it.id == deduction.id }
+        val updatedList = if (exists) {
+            current.map { if (it.id == deduction.id) deduction else it }
+        } else {
+            current + deduction
+        }
+        val updated = _uiState.value.paySettings.copy(customDeductions = updatedList)
         persist(
             paySettings = updated,
             triggerAutoBackup = true,
-            statusMessage = "Added deduction: ${deduction.name}"
+            statusMessage = if (exists) "Updated deduction: ${deduction.name}" else "Added deduction: ${deduction.name}"
         )
     }
 
@@ -617,7 +623,6 @@ class ShiftPayViewModel(
         result.detectedNyLocalType?.let { localType ->
             updated = updated.copy(nyLocalTaxType = localType)
         } ?: run {
-            // If gross & federal/state were detected cleanly but no local/NYC tax appeared, default to NONE
             if (result.grossPay != null && result.stateTaxAmount != null && result.localTaxAmount == null) {
                 updated = updated.copy(nyLocalTaxType = NyLocalTaxType.NONE)
             }
@@ -685,25 +690,28 @@ class ShiftPayViewModel(
             }
         }
 
-        // Auto-populate detected Other Deductions (Health/Medical, Dental, Annuity, Vacation Fund, etc.)
+        // Auto-populate detected Other Deductions (HRA, Health/Medical, Dental, Annuity, Vacation Fund, etc.)
         val scannedCustoms = mutableListOf<CustomDeduction>()
         for (other in result.otherDeductions) {
-            val usePct = usePercentages && other.percentOfGross != null
+            val pct = other.percentOfGross
+            val usePct = usePercentages && pct != null
             scannedCustoms.add(
                 CustomDeduction(
                     name = other.name,
-                    value = if (usePct) other.percentOfGross!! else other.amount,
+                    value = if (usePct) pct else other.amount,
                     mode = if (usePct) DeductionMode.PERCENTAGE else DeductionMode.FIXED_AMOUNT,
                     isPreTax = other.isPreTax
                 )
             )
         }
-        if (includeUnaccountedGap && result.unaccountedDeductionAmount != null && result.unaccountedDeductionAmount > 1.50) {
-            val usePct = usePercentages && result.unaccountedDeductionPercent != null
+        val gapAmount = result.unaccountedDeductionAmount
+        if (includeUnaccountedGap && gapAmount != null && gapAmount > 1.50) {
+            val gapPct = result.unaccountedDeductionPercent
+            val usePct = usePercentages && gapPct != null
             scannedCustoms.add(
                 CustomDeduction(
                     name = "Other Paycheck Deductions",
-                    value = if (usePct) result.unaccountedDeductionPercent!! else result.unaccountedDeductionAmount,
+                    value = if (usePct) gapPct else gapAmount,
                     mode = if (usePct) DeductionMode.PERCENTAGE else DeductionMode.FIXED_AMOUNT,
                     isPreTax = false
                 )

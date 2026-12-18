@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Share
@@ -96,7 +98,7 @@ import java.io.File
 fun DeductionsTab(
     uiState: ShiftPayUiState,
     onUpdatePaySettings: ((PaySettings) -> PaySettings) -> Unit,
-    onAddCustomDeduction: (CustomDeduction) -> Unit,
+    onUpsertCustomDeduction: (CustomDeduction) -> Unit,
     onRemoveCustomDeduction: (String) -> Unit,
     onScanStarted: () -> Unit,
     onScannedTextReady: (String) -> Unit,
@@ -118,7 +120,8 @@ fun DeductionsTab(
     val backup = uiState.backupSettings
 
     var showPasteDialog by remember { mutableStateOf(false) }
-    var showAddDeductionDialog by remember { mutableStateOf(false) }
+    var showDeductionDialog by remember { mutableStateOf(false) }
+    var editingDeduction by remember { mutableStateOf<CustomDeduction?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
     val createBackupDocLauncher = rememberLauncherForActivityResult(
@@ -733,11 +736,14 @@ fun DeductionsTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Additional Check Deductions",
+                        text = "Additional Check Deductions (HRA, etc.)",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold
                     )
-                    TextButton(onClick = { showAddDeductionDialog = true }) {
+                    TextButton(onClick = {
+                        editingDeduction = null
+                        showDeductionDialog = true
+                    }) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Add")
@@ -746,7 +752,7 @@ fun DeductionsTab(
 
                 if (settings.customDeductions.isEmpty()) {
                     Text(
-                        text = "No extra deductions yet. Scan a check or tap + Add for Medical, Dental, Annuity, Vacation Fund, etc.",
+                        text = "No extra deductions yet. Scan a check or tap + Add for HRA, Medical, Dental, Annuity, Vacation Fund, etc.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -756,7 +762,12 @@ fun DeductionsTab(
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        editingDeduction = ded
+                                        showDeductionDialog = true
+                                    }
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -778,21 +789,37 @@ fun DeductionsTab(
                                         }
                                         val taxLabel = if (ded.isPreTax) "Pre-tax" else "Post-tax"
                                         Text(
-                                            text = "$amountStr · $taxLabel",
+                                            text = "$amountStr · $taxLabel · Tap to edit",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    IconButton(
-                                        onClick = { onRemoveCustomDeduction(ded.id) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.DeleteOutline,
-                                            contentDescription = "Remove ${ded.name}",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                    Row {
+                                        IconButton(
+                                            onClick = {
+                                                editingDeduction = ded
+                                                showDeductionDialog = true
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Edit,
+                                                contentDescription = "Edit ${ded.name}",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onRemoveCustomDeduction(ded.id) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.DeleteOutline,
+                                                contentDescription = "Remove ${ded.name}",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1103,12 +1130,13 @@ fun DeductionsTab(
         }
     }
 
-    if (showAddDeductionDialog) {
-        AddCustomDeductionDialog(
-            onDismiss = { showAddDeductionDialog = false },
-            onAdd = { ded ->
-                onAddCustomDeduction(ded)
-                showAddDeductionDialog = false
+    if (showDeductionDialog) {
+        CustomDeductionEditorDialog(
+            initial = editingDeduction,
+            onDismiss = { showDeductionDialog = false },
+            onSave = { ded ->
+                onUpsertCustomDeduction(ded)
+                showDeductionDialog = false
             }
         )
     }
@@ -1135,37 +1163,68 @@ fun DeductionsTab(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun AddCustomDeductionDialog(
+private fun CustomDeductionEditorDialog(
+    initial: CustomDeduction?,
     onDismiss: () -> Unit,
-    onAdd: (CustomDeduction) -> Unit
+    onSave: (CustomDeduction) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var valueText by remember { mutableStateOf("") }
-    var mode by remember { mutableStateOf(DeductionMode.PERCENTAGE) }
-    var isPreTax by remember { mutableStateOf(false) }
+    var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
+    var valueText by remember(initial?.id) {
+        mutableStateOf(initial?.let { Formatters.decimalInput(it.value) } ?: "")
+    }
+    var mode by remember(initial?.id) { mutableStateOf(initial?.mode ?: DeductionMode.PERCENTAGE) }
+    var isPreTax by remember(initial?.id) { mutableStateOf(initial?.isPreTax ?: true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Paycheck Deduction") },
+        title = { Text(if (initial == null) "Add Paycheck Deduction" else "Edit Deduction") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (initial == null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "HRA Deduction" to true,
+                            "Health / Medical" to true,
+                            "Dental" to true,
+                            "Annuity Fund" to false,
+                            "Vacation Fund" to false
+                        ).forEach { (presetName, presetPreTax) ->
+                            AssistChip(
+                                onClick = {
+                                    name = presetName
+                                    isPreTax = presetPreTax
+                                },
+                                label = { Text(presetName, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Deduction Name") },
-                    placeholder = { Text("e.g. Health Insurance, Annuity, Vacation Fund") },
+                    placeholder = { Text("e.g. HRA, Health Insurance, Annuity") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
                 TaxInputRow(
-                    label = "Amount",
+                    label = if (mode == DeductionMode.PERCENTAGE) "Percentage of Gross" else "Fixed Dollar Amount",
                     valueText = valueText,
                     mode = mode,
                     onValueChange = { valueText = it },
                     onModeChange = { mode = it }
                 )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1174,7 +1233,7 @@ private fun AddCustomDeductionDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Pre-tax deduction", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                         Text(
-                            "Check ON for Medical, Dental, Vision, HSA/FSA",
+                            "ON for HRA, Medical, Dental, Vision, HSA/FSA",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1186,19 +1245,18 @@ private fun AddCustomDeductionDialog(
         confirmButton = {
             val numeric = valueText.toDoubleOrNull()
             Button(
-                enabled = name.isNotBlank() && numeric != null && numeric > 0.0,
+                enabled = name.isNotBlank() && numeric != null && numeric >= 0.0,
                 onClick = {
-                    onAdd(
-                        CustomDeduction(
-                            name = name.trim(),
-                            value = numeric!!,
-                            mode = mode,
-                            isPreTax = isPreTax
-                        )
+                    val saved = (initial ?: CustomDeduction(name = name.trim(), value = numeric!!)).copy(
+                        name = name.trim(),
+                        value = numeric!!,
+                        mode = mode,
+                        isPreTax = isPreTax
                     )
+                    onSave(saved)
                 }
             ) {
-                Text("Add Deduction")
+                Text(if (initial == null) "Add Deduction" else "Save Changes")
             }
         },
         dismissButton = {
@@ -1239,33 +1297,32 @@ private fun TaxInputRow(
     onValueChange: (String) -> Unit,
     onModeChange: (DeductionMode) -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         OutlinedTextField(
             value = valueText,
             onValueChange = onValueChange,
             label = { Text(label) },
             prefix = if (mode == DeductionMode.FIXED_AMOUNT) ({ Text("$") }) else null,
-            suffix = if (mode == DeductionMode.PERCENTAGE) ({ Text("%") }) else ({ Text("/chk") }),
+            suffix = if (mode == DeductionMode.PERCENTAGE) ({ Text("% of gross") }) else ({ Text("/check") }),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.fillMaxWidth()
         )
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.width(104.dp)) {
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             SegmentedButton(
                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                 selected = mode == DeductionMode.PERCENTAGE,
                 onClick = { onModeChange(DeductionMode.PERCENTAGE) },
-                label = { Text("%") }
+                label = { Text("% of Gross") }
             )
             SegmentedButton(
                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                 selected = mode == DeductionMode.FIXED_AMOUNT,
                 onClick = { onModeChange(DeductionMode.FIXED_AMOUNT) },
-                label = { Text("$") }
+                label = { Text("$ Fixed / Check") }
             )
         }
     }
@@ -1355,6 +1412,20 @@ private fun ScanReviewDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (result.grossPay == null || result.grossPay <= 0.0) {
+                    Text(
+                        text = "Tip: Type your paycheck Gross Pay above to convert Union Dues, HRA & deductions to % automatically.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                } else if (result.grossPayWasInferred) {
+                    Text(
+                        text = "Gross Pay estimated from stub — adjust above if needed.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
                 result.netPay?.let { net ->
                     Text(

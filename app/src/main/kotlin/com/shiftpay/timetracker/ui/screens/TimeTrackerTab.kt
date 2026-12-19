@@ -1,6 +1,7 @@
 package com.shiftpay.timetracker.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -48,6 +49,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -68,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -87,11 +90,29 @@ import com.shiftpay.timetracker.model.TimeEntry
 import com.shiftpay.timetracker.ui.Formatters
 import com.shiftpay.timetracker.ui.ShiftPayUiState
 import com.shiftpay.timetracker.ui.components.TimePickerDialogWrapper
+import com.shiftpay.timetracker.ui.theme.DeductionRoseTintDark
+import com.shiftpay.timetracker.ui.theme.DeductionRoseTintLight
+import com.shiftpay.timetracker.ui.theme.HeroCobaltEnd
+import com.shiftpay.timetracker.ui.theme.HeroEmeraldStart
+import com.shiftpay.timetracker.ui.theme.HeroTealMid
+import com.shiftpay.timetracker.ui.theme.LocationBlue
+import com.shiftpay.timetracker.ui.theme.LocationBlueDark
 import com.shiftpay.timetracker.ui.theme.NegativeRed
 import com.shiftpay.timetracker.ui.theme.NegativeRedDark
 import com.shiftpay.timetracker.ui.theme.OvertimeAmber
+import com.shiftpay.timetracker.ui.theme.OvertimeAmberDark
+import com.shiftpay.timetracker.ui.theme.OvertimeTintDark
+import com.shiftpay.timetracker.ui.theme.OvertimeTintLight
 import com.shiftpay.timetracker.ui.theme.PositiveGreen
 import com.shiftpay.timetracker.ui.theme.PositiveGreenDark
+import com.shiftpay.timetracker.ui.theme.RothPurple
+import com.shiftpay.timetracker.ui.theme.RothPurpleDark
+import com.shiftpay.timetracker.ui.theme.SkyTintDark
+import com.shiftpay.timetracker.ui.theme.SkyTintLight
+import com.shiftpay.timetracker.ui.theme.StraightBlueTintDark
+import com.shiftpay.timetracker.ui.theme.StraightBlueTintLight
+import com.shiftpay.timetracker.ui.theme.VioletTintDark
+import com.shiftpay.timetracker.ui.theme.VioletTintLight
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -150,6 +171,10 @@ fun TimeTrackerTab(
         showEditor = true
     }
 
+    val darkTheme = isSystemInDarkTheme()
+    val locationTint = if (darkTheme) SkyTintDark else SkyTintLight
+    val locationAccent = if (darkTheme) LocationBlueDark else LocationBlue
+
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -160,10 +185,30 @@ fun TimeTrackerTab(
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(PayPeriodFilter.entries) { filter ->
+                        val isSelected = uiState.selectedFilter == filter
                         FilterChip(
-                            selected = uiState.selectedFilter == filter,
+                            selected = isSelected,
                             onClick = { onSelectFilter(filter) },
-                            label = { Text(filter.label, maxLines = 1, softWrap = false) }
+                            label = {
+                                Text(
+                                    text = filter.label,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                selectedBorderColor = Color.Transparent
+                            )
                         )
                     }
                 }
@@ -216,7 +261,7 @@ fun TimeTrackerTab(
                         Text(
                             text = "Daily Work Log",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold
                         )
                         val dayCount = groupedByDay.size
                         val shiftCount = displayedEntries.size
@@ -225,42 +270,73 @@ fun TimeTrackerTab(
                         } else {
                             "$shiftCount ${if (shiftCount == 1) "shift" else "shifts"}"
                         }
-                        Text(
-                            text = countLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = countLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
                     }
 
                     if (periodLocations.size >= 2) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             item {
+                                val allSelected = activeLocationFilter == null
                                 FilterChip(
-                                    selected = activeLocationFilter == null,
+                                    selected = allSelected,
                                     onClick = { selectedLocationFilter = null },
-                                    label = { Text("All Locations", maxLines = 1, softWrap = false) }
+                                    label = {
+                                        Text(
+                                            "All Locations",
+                                            fontWeight = if (allSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = locationTint,
+                                        selectedLabelColor = locationAccent,
+                                        containerColor = MaterialTheme.colorScheme.surface
+                                    )
                                 )
                             }
                             items(periodLocations) { loc ->
+                                val isLocSelected = activeLocationFilter.equals(loc, ignoreCase = true)
                                 FilterChip(
-                                    selected = activeLocationFilter.equals(loc, ignoreCase = true),
+                                    selected = isLocSelected,
                                     onClick = {
-                                        selectedLocationFilter = if (activeLocationFilter.equals(loc, ignoreCase = true)) {
-                                            null
-                                        } else {
-                                            loc
-                                        }
+                                        selectedLocationFilter = if (isLocSelected) null else loc
                                     },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Default.LocationOn,
                                             contentDescription = null,
+                                            tint = locationAccent,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     },
-                                    label = { Text(loc, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    label = {
+                                        Text(
+                                            loc,
+                                            fontWeight = if (isLocSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = locationTint,
+                                        selectedLabelColor = locationAccent,
+                                        selectedLeadingIconColor = locationAccent,
+                                        containerColor = MaterialTheme.colorScheme.surface
+                                    )
                                 )
                             }
                         }
@@ -272,8 +348,9 @@ fun TimeTrackerTab(
                             PayCalculator.calculateEntryBreakdown(it, uiState.paySettings).grossPay
                         }
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            color = locationTint,
+                            border = BorderStroke(1.dp, locationAccent.copy(alpha = 0.3f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -290,7 +367,7 @@ fun TimeTrackerTab(
                                     Icon(
                                         Icons.Default.LocationOn,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        tint = locationAccent,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
@@ -298,7 +375,7 @@ fun TimeTrackerTab(
                                         text = "$activeLocationFilter · ${Formatters.hours(locHours)} · ${Formatters.currency(locGross)}",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        color = locationAccent,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -307,7 +384,7 @@ fun TimeTrackerTab(
                                     onClick = { selectedLocationFilter = null },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                 ) {
-                                    Text("All", maxLines = 1, softWrap = false)
+                                    Text("All", color = locationAccent, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -366,19 +443,32 @@ fun TimeTrackerTab(
 
         FloatingActionButton(
             onClick = { openAddShiftForDate(null) },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
+            shape = RoundedCornerShape(18.dp),
+            containerColor = HeroEmeraldStart,
+            contentColor = Color.White,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(HeroEmeraldStart, HeroTealMid, HeroCobaltEnd)
+                        )
+                    )
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Add shift")
+                Icon(Icons.Default.Add, contentDescription = "Add shift", tint = Color.White)
                 Spacer(Modifier.width(6.dp))
-                Text("Add Shift", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                Text(
+                    text = "Add Shift",
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }
@@ -461,6 +551,7 @@ private fun PayrollPeriodBar(
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -471,7 +562,11 @@ private fun PayrollPeriodBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onPrevious) {
-                Icon(Icons.Default.ChevronLeft, contentDescription = "Previous payroll")
+                Icon(
+                    Icons.Default.ChevronLeft,
+                    contentDescription = "Previous payroll",
+                    tint = MaterialTheme.colorScheme.secondary
+                )
             }
 
             Column(
@@ -495,14 +590,19 @@ private fun PayrollPeriodBar(
                         "Tap here to jump back to current payroll"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
             IconButton(onClick = onNext) {
-                Icon(Icons.Default.ChevronRight, contentDescription = "Next payroll")
+                Icon(
+                    Icons.Default.ChevronRight,
+                    contentDescription = "Next payroll",
+                    tint = MaterialTheme.colorScheme.secondary
+                )
             }
         }
     }
@@ -518,248 +618,304 @@ private fun PaySummaryHeroCard(
     val darkTheme = isSystemInDarkTheme()
     val positiveColor = if (darkTheme) PositiveGreenDark else PositiveGreen
     val negativeColor = if (darkTheme) NegativeRedDark else NegativeRed
+    val overtimeAccent = if (darkTheme) OvertimeAmberDark else OvertimeAmber
+    val overtimeTint = if (darkTheme) OvertimeTintDark else OvertimeTintLight
+    val deductionTint = if (darkTheme) DeductionRoseTintDark else DeductionRoseTintLight
+    val straightTint = if (darkTheme) StraightBlueTintDark else StraightBlueTintLight
+    val rothColor = if (darkTheme) RothPurpleDark else RothPurple
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            // Full-width Take-Home hero row so large dollar figures never wrap
-            Text(
-                text = "Estimated Take-Home ($periodLabel)",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = Formatters.currency(summary.netPay),
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            // Spacious 2-column Gross Pay & Total Deductions tiles (never collides with Net Pay!)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                        Text(
-                            text = "Gross Pay",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 1
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = Formatters.currency(summary.grossPay),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                        Text(
-                            text = "Total Deductions",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "-${Formatters.currency(summary.totalDeductions)}",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = negativeColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            // Straight vs Overtime tiles
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                MetricTile(
-                    title = "Straight (${Formatters.hours(summary.totalStraightHours)})",
-                    value = Formatters.currency(summary.straightPay),
-                    subtitle = "${Formatters.currency(settings.regularHourlyRate)}/hr",
-                    modifier = Modifier.weight(1f)
-                )
-                MetricTile(
-                    title = "Overtime (${Formatters.hours(summary.totalOvertimeHours)})",
-                    value = Formatters.currency(summary.overtimePay),
-                    subtitle = "${Formatters.currency(settings.effectiveOvertimeRate)}/hr" +
-                        if (!settings.useCustomOvertimeRate) " (${Formatters.decimalInput(settings.overtimeMultiplier)}x)" else "",
-                    accentColor = OvertimeAmber,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-
-            Row(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Vibrant full-width emerald-to-cobalt gradient hero band for Estimated Take-Home Pay
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { showDeductionBreakdown = !showDeductionBreakdown }
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Deductions Breakdown",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = if (showDeductionBreakdown) "Hide" else "Show",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(HeroEmeraldStart, HeroTealMid, HeroCobaltEnd)
+                        )
                     )
-                    Icon(
-                        imageVector = if (showDeductionBreakdown) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
+                    .padding(horizontal = 18.dp, vertical = 18.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Estimated Take-Home",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.92f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.White.copy(alpha = 0.2f)
+                        ) {
+                            Text(
+                                text = periodLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = Formatters.currency(summary.netPay),
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            AnimatedVisibility(visible = showDeductionBreakdown) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (summary.usedProgressiveBrackets && summary.grossPay > 0.0) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                // Spacious 2-column Gross Pay (emerald) & Total Deductions (rose) tiles
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                             Text(
-                                text = "2026 Brackets (${settings.filingStatus.label}): " +
-                                    "Fed ${Formatters.percent(summary.federalMarginalBracketPercent)} · " +
-                                    "NY ${Formatters.percent(summary.stateMarginalBracketPercent)} " +
-                                    "(Total tax: ${Formatters.percent(summary.effectiveTotalTaxRatePercent)})",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                text = "Gross Pay",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = Formatters.currency(summary.grossPay),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    if (summary.traditional401kAmount > 0.0 || settings.activeTraditional401kPercent > 0.0) {
-                        BreakdownRow(
-                            label = "Traditional 401(k) (${Formatters.percent(settings.activeTraditional401kPercent)} pre-tax)",
-                            amount = "-${Formatters.currency(summary.traditional401kAmount)}",
-                            amountColor = MaterialTheme.colorScheme.onSurface
-                        )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = deductionTint,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Text(
+                                text = "Total Deductions",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = negativeColor.copy(alpha = 0.88f),
+                                maxLines = 1
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "-${Formatters.currency(summary.totalDeductions)}",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = negativeColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    summary.itemizedCustomDeductions.filter { it.isPreTax }.forEach { ded ->
-                        BreakdownRow(
-                            label = "${ded.name} (pre-tax)",
-                            amount = "-${Formatters.currency(ded.amount)}",
-                            amountColor = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    BreakdownRow(
-                        label = "Federal Income Tax",
-                        amount = "-${Formatters.currency(summary.federalTaxAmount)}",
-                        amountColor = negativeColor
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Straight (crisp blue/emerald) vs Overtime (warm sunset amber/orange) tiles
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    MetricTile(
+                        title = "Straight (${Formatters.hours(summary.totalStraightHours)})",
+                        value = Formatters.currency(summary.straightPay),
+                        subtitle = "${Formatters.currency(settings.regularHourlyRate)}/hr",
+                        containerColor = straightTint,
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.weight(1f)
                     )
-                    if (summary.stateTaxAmount > 0.0 || summary.usedProgressiveBrackets) {
-                        BreakdownRow(
-                            label = "NY State Income Tax",
-                            amount = "-${Formatters.currency(summary.stateTaxAmount)}",
-                            amountColor = negativeColor
-                        )
-                    }
-                    if (summary.localTaxAmount > 0.0) {
-                        BreakdownRow(
-                            label = if (summary.usedProgressiveBrackets) {
-                                "Local (${settings.nyLocalTaxType.label})"
-                            } else {
-                                "Local Tax"
-                            },
-                            amount = "-${Formatters.currency(summary.localTaxAmount)}",
-                            amountColor = negativeColor
-                        )
-                    }
-                    val ficaTotal = summary.socialSecurityAmount + summary.medicareAmount
-                    if (ficaTotal > 0.0) {
-                        BreakdownRow(
-                            label = "Social Security & Medicare",
-                            amount = "-${Formatters.currency(ficaTotal)}",
-                            amountColor = negativeColor
-                        )
-                    }
-                    val nyStatTotal = summary.nyPflAmount + summary.nySdiAmount
-                    if (nyStatTotal > 0.0) {
-                        BreakdownRow(
-                            label = "NY PFL & SDI",
-                            amount = "-${Formatters.currency(nyStatTotal)}",
-                            amountColor = negativeColor
-                        )
-                    }
-                    if (summary.unionDuesAmount > 0.0) {
-                        BreakdownRow(
-                            label = "Union Dues",
-                            amount = "-${Formatters.currency(summary.unionDuesAmount)}",
-                            amountColor = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    summary.itemizedCustomDeductions.filterNot { it.isPreTax }.forEach { ded ->
-                        BreakdownRow(
-                            label = ded.name,
-                            amount = "-${Formatters.currency(ded.amount)}",
-                            amountColor = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    if (summary.roth401kAmount > 0.0 || settings.activeRoth401kPercent > 0.0) {
-                        BreakdownRow(
-                            label = "Roth 401(k) (${Formatters.percent(settings.activeRoth401kPercent)} post-tax)",
-                            amount = "-${Formatters.currency(summary.roth401kAmount)}",
-                            amountColor = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    if (summary.traditionalTaxSavingsEstimate > 0.01) {
+                    MetricTile(
+                        title = "Overtime (${Formatters.hours(summary.totalOvertimeHours)})",
+                        value = Formatters.currency(summary.overtimePay),
+                        subtitle = "${Formatters.currency(settings.effectiveOvertimeRate)}/hr" +
+                            if (!settings.useCustomOvertimeRate) " (${Formatters.decimalInput(settings.overtimeMultiplier)}x)" else "",
+                        containerColor = overtimeTint,
+                        accentColor = overtimeAccent,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showDeductionBreakdown = !showDeductionBreakdown }
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Deductions Breakdown",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "Pre-tax Traditional 401(k) saves ~${Formatters.currency(summary.traditionalTaxSavingsEstimate)} in Federal & NY tax this period.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = positiveColor,
-                            modifier = Modifier.padding(top = 2.dp)
+                            text = if (showDeductionBreakdown) "Hide" else "Show",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
                         )
+                        Icon(
+                            imageVector = if (showDeductionBreakdown) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = showDeductionBreakdown) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (summary.usedProgressiveBrackets && summary.grossPay > 0.0) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "2026 Brackets (${settings.filingStatus.label}): " +
+                                        "Fed ${Formatters.percent(summary.federalMarginalBracketPercent)} · " +
+                                        "NY ${Formatters.percent(summary.stateMarginalBracketPercent)} " +
+                                        "(Total tax: ${Formatters.percent(summary.effectiveTotalTaxRatePercent)})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+
+                        if (summary.traditional401kAmount > 0.0 || settings.activeTraditional401kPercent > 0.0) {
+                            BreakdownRow(
+                                label = "Traditional 401(k) (${Formatters.percent(settings.activeTraditional401kPercent)} pre-tax)",
+                                amount = "-${Formatters.currency(summary.traditional401kAmount)}",
+                                amountColor = positiveColor
+                            )
+                        }
+                        summary.itemizedCustomDeductions.filter { it.isPreTax }.forEach { ded ->
+                            BreakdownRow(
+                                label = "${ded.name} (pre-tax)",
+                                amount = "-${Formatters.currency(ded.amount)}",
+                                amountColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        BreakdownRow(
+                            label = "Federal Income Tax",
+                            amount = "-${Formatters.currency(summary.federalTaxAmount)}",
+                            amountColor = negativeColor
+                        )
+                        if (summary.stateTaxAmount > 0.0 || summary.usedProgressiveBrackets) {
+                            BreakdownRow(
+                                label = "NY State Income Tax",
+                                amount = "-${Formatters.currency(summary.stateTaxAmount)}",
+                                amountColor = negativeColor
+                            )
+                        }
+                        if (summary.localTaxAmount > 0.0) {
+                            BreakdownRow(
+                                label = if (summary.usedProgressiveBrackets) {
+                                    "Local (${settings.nyLocalTaxType.label})"
+                                } else {
+                                    "Local Tax"
+                                },
+                                amount = "-${Formatters.currency(summary.localTaxAmount)}",
+                                amountColor = negativeColor
+                            )
+                        }
+                        val ficaTotal = summary.socialSecurityAmount + summary.medicareAmount
+                        if (ficaTotal > 0.0) {
+                            BreakdownRow(
+                                label = "Social Security & Medicare",
+                                amount = "-${Formatters.currency(ficaTotal)}",
+                                amountColor = negativeColor
+                            )
+                        }
+                        val nyStatTotal = summary.nyPflAmount + summary.nySdiAmount
+                        if (nyStatTotal > 0.0) {
+                            BreakdownRow(
+                                label = "NY PFL & SDI",
+                                amount = "-${Formatters.currency(nyStatTotal)}",
+                                amountColor = negativeColor
+                            )
+                        }
+                        if (summary.unionDuesAmount > 0.0) {
+                            BreakdownRow(
+                                label = "Union Dues",
+                                amount = "-${Formatters.currency(summary.unionDuesAmount)}",
+                                amountColor = overtimeAccent
+                            )
+                        }
+                        summary.itemizedCustomDeductions.filterNot { it.isPreTax }.forEach { ded ->
+                            BreakdownRow(
+                                label = ded.name,
+                                amount = "-${Formatters.currency(ded.amount)}",
+                                amountColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (summary.roth401kAmount > 0.0 || settings.activeRoth401kPercent > 0.0) {
+                            BreakdownRow(
+                                label = "Roth 401(k) (${Formatters.percent(settings.activeRoth401kPercent)} post-tax)",
+                                amount = "-${Formatters.currency(summary.roth401kAmount)}",
+                                amountColor = rothColor
+                            )
+                        }
+                        if (summary.traditionalTaxSavingsEstimate > 0.01) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp)
+                            ) {
+                                Text(
+                                    text = "Pre-tax Traditional 401(k) saves ~${Formatters.currency(summary.traditionalTaxSavingsEstimate)} in Federal & NY tax this period.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -773,17 +929,19 @@ private fun MetricTile(
     value: String,
     subtitle: String,
     modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
     accentColor: Color = MaterialTheme.colorScheme.primary
 ) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .background(containerColor)
             .padding(12.dp)
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -852,16 +1010,24 @@ private fun MultiShiftDayHeader(
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(MaterialTheme.colorScheme.secondary)
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = Formatters.formatDateDisplay(dateIso),
@@ -874,18 +1040,37 @@ private fun MultiShiftDayHeader(
                 Text(
                     text = "${shifts.size} shifts · ${Formatters.hours(totalHours)} total · ${Formatters.currency(totalGross)} gross",
                     style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            TextButton(
-                onClick = onAddAnotherShift,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.clickable(onClick = onAddAnotherShift)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Shift", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = "Shift",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }
@@ -903,6 +1088,12 @@ private fun TimeEntryCard(
     onQuickEditDetails: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val darkTheme = isSystemInDarkTheme()
+    val locationAccent = if (darkTheme) LocationBlueDark else LocationBlue
+    val locationTint = if (darkTheme) SkyTintDark else SkyTintLight
+    val autoTint = if (darkTheme) VioletTintDark else VioletTintLight
+    val autoAccent = if (darkTheme) RothPurpleDark else RothPurple
+
     val breakdown = remember(entry, settings) {
         PayCalculator.calculateEntryBreakdown(entry, settings)
     }
@@ -917,6 +1108,7 @@ private fun TimeEntryCard(
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -932,17 +1124,17 @@ private fun TimeEntryCard(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (shiftNumberInDay != null) {
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
+                                shape = RoundedCornerShape(7.dp),
+                                color = MaterialTheme.colorScheme.secondary
                             ) {
                                 Text(
                                     text = "Shift #$shiftNumberInDay",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    color = MaterialTheme.colorScheme.onSecondary,
                                     maxLines = 1,
                                     softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
                             if (timeRangeLabel != null) {
@@ -960,7 +1152,7 @@ private fun TimeEntryCard(
                             Text(
                                 text = Formatters.formatDateDisplay(entry.dateIso),
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -969,12 +1161,13 @@ private fun TimeEntryCard(
                             Spacer(Modifier.width(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer
+                                color = autoTint
                             ) {
                                 Text(
                                     text = "Auto",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = autoAccent,
                                     maxLines = 1,
                                     softWrap = false,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -984,30 +1177,36 @@ private fun TimeEntryCard(
                     }
 
                     if (entry.location.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        Spacer(Modifier.height(5.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = locationTint,
                             modifier = Modifier.clickable(onClick = onQuickEditDetails)
                         ) {
-                            Icon(
-                                Icons.Default.LocationOn,
-                                contentDescription = "Work location",
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = entry.location,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.LocationOn,
+                                    contentDescription = "Work location",
+                                    modifier = Modifier.size(14.dp),
+                                    tint = locationAccent
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = entry.location,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = locationAccent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(7.dp))
 
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1016,11 +1215,12 @@ private fun TimeEntryCard(
                         if (entry.straightHours > 0.0 || entry.overtimeHours == 0.0) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                color = MaterialTheme.colorScheme.primaryContainer
                             ) {
                                 Text(
                                     text = "Straight ${Formatters.hours(entry.straightHours)}",
                                     style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1,
                                     softWrap = false,
@@ -1036,6 +1236,7 @@ private fun TimeEntryCard(
                                 Text(
                                     text = "OT ${Formatters.hours(entry.overtimeHours)}",
                                     style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     maxLines = 1,
                                     softWrap = false,
@@ -1046,12 +1247,13 @@ private fun TimeEntryCard(
                         if (shiftNumberInDay == null && timeRangeLabel != null) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant
+                                color = MaterialTheme.colorScheme.secondaryContainer
                             ) {
                                 Text(
                                     text = timeRangeLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     maxLines = 1,
                                     softWrap = false,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
@@ -1066,6 +1268,7 @@ private fun TimeEntryCard(
                                 Text(
                                     text = "After cutoff → Next payroll",
                                     style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     maxLines = 1,
                                     softWrap = false,
@@ -1076,12 +1279,13 @@ private fun TimeEntryCard(
                         if (hasCustomRate) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.tertiaryContainer
+                                color = autoTint
                             ) {
                                 Text(
                                     text = "Custom Rate",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    fontWeight = FontWeight.Medium,
+                                    color = autoAccent,
                                     maxLines = 1,
                                     softWrap = false,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
@@ -1095,7 +1299,7 @@ private fun TimeEntryCard(
                     Text(
                         text = Formatters.currency(breakdown.grossPay),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         softWrap = false
@@ -1112,7 +1316,7 @@ private fun TimeEntryCard(
                                 Icons.Default.Edit,
                                 contentDescription = "Edit shift",
                                 modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = MaterialTheme.colorScheme.secondary
                             )
                         }
                         IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
@@ -1132,7 +1336,7 @@ private fun TimeEntryCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f))
                     .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1182,12 +1386,18 @@ private fun TimeEntryCard(
                         onClick = onAddAnotherShiftOnDay,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(14.dp)
+                        )
                         Spacer(Modifier.width(2.dp))
                         Text(
                             text = "Shift",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary,
                             maxLines = 1,
                             softWrap = false
                         )

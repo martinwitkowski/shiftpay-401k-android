@@ -9,8 +9,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -29,7 +33,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
@@ -43,12 +49,15 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -77,6 +86,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -106,6 +118,25 @@ import com.shiftpay.timetracker.ui.components.PayrollSettingsDialog
 import com.shiftpay.timetracker.ui.components.RecurringShiftSettingsDialog
 import com.shiftpay.timetracker.ui.components.ReminderSettingsDialog
 import com.shiftpay.timetracker.ui.components.formatDaysSummary
+import com.shiftpay.timetracker.ui.theme.HeroCobaltEnd
+import com.shiftpay.timetracker.ui.theme.HeroEmeraldStart
+import com.shiftpay.timetracker.ui.theme.HeroTealMid
+import com.shiftpay.timetracker.ui.theme.IndigoTintDark
+import com.shiftpay.timetracker.ui.theme.IndigoTintLight
+import com.shiftpay.timetracker.ui.theme.LocationBlue
+import com.shiftpay.timetracker.ui.theme.LocationBlueDark
+import com.shiftpay.timetracker.ui.theme.OvertimeAmber
+import com.shiftpay.timetracker.ui.theme.OvertimeAmberDark
+import com.shiftpay.timetracker.ui.theme.OvertimeTintDark
+import com.shiftpay.timetracker.ui.theme.OvertimeTintLight
+import com.shiftpay.timetracker.ui.theme.RothPurple
+import com.shiftpay.timetracker.ui.theme.RothPurpleDark
+import com.shiftpay.timetracker.ui.theme.SkyTintDark
+import com.shiftpay.timetracker.ui.theme.SkyTintLight
+import com.shiftpay.timetracker.ui.theme.TaxIndigo
+import com.shiftpay.timetracker.ui.theme.TaxIndigoDark
+import com.shiftpay.timetracker.ui.theme.VioletTintDark
+import com.shiftpay.timetracker.ui.theme.VioletTintLight
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -238,38 +269,66 @@ fun DeductionsTab(
         if (roth401kText.toDoubleOrNull() != settings.roth401kPercent) roth401kText = Formatters.decimalInput(settings.roth401kPercent)
     }
 
+    val darkTheme = isSystemInDarkTheme()
+    val taxIndigoTint = if (darkTheme) IndigoTintDark else IndigoTintLight
+    val taxIndigoIcon = if (darkTheme) TaxIndigoDark else TaxIndigo
+    val unionAmberTint = if (darkTheme) OvertimeTintDark else OvertimeTintLight
+    val unionAmberIcon = if (darkTheme) OvertimeAmberDark else OvertimeAmber
+    val k401VioletTint = if (darkTheme) VioletTintDark else VioletTintLight
+    val k401VioletIcon = if (darkTheme) RothPurpleDark else RothPurple
+    val backupSkyTint = if (darkTheme) SkyTintDark else SkyTintLight
+    val backupSkyIcon = if (darkTheme) LocationBlueDark else LocationBlue
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Scan Paycheck / Paystub Hero Card
+        // 1. Scan Paycheck / Paystub Hero Card with Vibrant Gradient
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = HeroEmeraldStart),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.DocumentScanner,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(26.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(HeroEmeraldStart, HeroTealMid, HeroCobaltEnd)
+                            )
                         )
-                        Spacer(Modifier.width(10.dp))
+                        .padding(18.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(Color.White.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.DocumentScanner,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
                         Column {
                             Text(
                                 text = "Scan Paycheck / Paystub",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
                             )
                             Text(
                                 text = "Auto-fills rates, Federal/NY taxes, Union Dues, HRA & 401(k)",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                color = Color.White.copy(alpha = 0.9f)
                             )
                         }
                     }
@@ -281,11 +340,16 @@ fun DeductionsTab(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.5.dp
+                            )
                             Text(
                                 text = "Reading check with on-device OCR...",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White
                             )
                         }
                     } else {
@@ -301,12 +365,17 @@ fun DeductionsTab(
                                     ) == PackageManager.PERMISSION_GRANTED
                                     if (granted) launchCamera() else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                                 },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = HeroEmeraldStart
+                                ),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                             ) {
                                 Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Camera", maxLines = 1, softWrap = false)
+                                Text("Camera", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -314,12 +383,18 @@ fun DeductionsTab(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color.White.copy(alpha = 0.14f),
+                                    contentColor = Color.White
+                                ),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                             ) {
                                 Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Gallery", maxLines = 1, softWrap = false)
+                                Text("Gallery", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                         }
 
@@ -327,23 +402,38 @@ fun DeductionsTab(
 
                         TextButton(
                             onClick = { showPasteDialog = true },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Paste Digital Stub or Try NY Union Sample")
+                            Text(
+                                "Paste Digital Stub or Try NY Union Sample",
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
 
                     uiState.scanError?.let { errorMsg ->
                         Spacer(Modifier.height(6.dp))
-                        Text(text = errorMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = errorMsg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // 2. Work Schedule, Payroll Cutoff & Daily Reminder Card
+        // 2. Work Schedule, Payroll Cutoff & Daily Reminder Card (Cobalt badge)
         item {
             val payrollSummary = when (payroll.cycleType) {
                 PayrollCycleType.CUSTOM_RANGE -> "Custom Dates"
@@ -364,11 +454,15 @@ fun DeductionsTab(
             CollapsibleSectionCard(
                 title = "Schedule & Reminders",
                 subtitle = "$payrollSummary · Reminder: $reminderSummary",
+                icon = Icons.Default.CalendarMonth,
+                badgeContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                badgeIconColor = MaterialTheme.colorScheme.secondary,
                 expanded = expandSchedule,
                 onToggle = { expandSchedule = !expandSchedule }
             ) {
                 SettingsActionRow(
                     icon = Icons.Default.CalendarMonth,
+                    iconTint = MaterialTheme.colorScheme.secondary,
                     title = "Payroll Period Start & End",
                     subtitle = payrollSummary,
                     onClick = { showPayrollDialog = true }
@@ -376,6 +470,7 @@ fun DeductionsTab(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
                 SettingsActionRow(
                     icon = Icons.Default.Repeat,
+                    iconTint = MaterialTheme.colorScheme.primary,
                     title = "Recurring Weekly Shifts",
                     subtitle = recurringSummary,
                     trailingActionLabel = if (recurring.enabled) "Fill Week" else null,
@@ -385,6 +480,7 @@ fun DeductionsTab(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
                 SettingsActionRow(
                     icon = Icons.Default.NotificationsActive,
+                    iconTint = unionAmberIcon,
                     title = "Daily Overtime Reminder",
                     subtitle = reminderSummary,
                     onClick = { showReminderDialog = true }
@@ -392,11 +488,14 @@ fun DeductionsTab(
             }
         }
 
-        // 3. Hourly Pay Rates Card
+        // 3. Hourly Pay Rates Card (Emerald badge)
         item {
             CollapsibleSectionCard(
                 title = "Hourly Pay Rates",
                 subtitle = "${Formatters.currency(settings.regularHourlyRate)}/hr · OT ${Formatters.currency(settings.effectiveOvertimeRate)}/hr",
+                icon = Icons.Default.AttachMoney,
+                badgeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                badgeIconColor = MaterialTheme.colorScheme.primary,
                 expanded = expandRates,
                 onToggle = { expandRates = !expandRates }
             ) {
@@ -526,6 +625,9 @@ fun DeductionsTab(
             CollapsibleSectionCard(
                 title = "Federal & New York Taxes",
                 subtitle = taxSummary,
+                icon = Icons.Default.AccountBalance,
+                badgeContainerColor = taxIndigoTint,
+                badgeIconColor = taxIndigoIcon,
                 expanded = expandTaxes,
                 onToggle = { expandTaxes = !expandTaxes }
             ) {
@@ -750,6 +852,9 @@ fun DeductionsTab(
             CollapsibleSectionCard(
                 title = "Union Dues & Other Deductions",
                 subtitle = "$unionSummary · $customSummary (HRA, etc.)",
+                icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                badgeContainerColor = unionAmberTint,
+                badgeIconColor = unionAmberIcon,
                 expanded = expandUnionAndOther,
                 onToggle = { expandUnionAndOther = !expandUnionAndOther }
             ) {
@@ -873,6 +978,9 @@ fun DeductionsTab(
             CollapsibleSectionCard(
                 title = "401(k) Deduction",
                 subtitle = k401Summary,
+                icon = Icons.Default.Savings,
+                badgeContainerColor = k401VioletTint,
+                badgeIconColor = k401VioletIcon,
                 expanded = expand401k,
                 onToggle = { expand401k = !expand401k }
             ) {
@@ -987,6 +1095,9 @@ fun DeductionsTab(
             CollapsibleSectionCard(
                 title = "Backup & Spreadsheet Sync (CSV)",
                 subtitle = backupSubtitle,
+                icon = Icons.Default.CloudUpload,
+                badgeContainerColor = backupSkyTint,
+                badgeIconColor = backupSkyIcon,
                 expanded = expandBackup,
                 onToggle = { expandBackup = !expandBackup }
             ) {
@@ -1201,6 +1312,9 @@ fun DeductionsTab(
 private fun CollapsibleSectionCard(
     title: String,
     subtitle: String,
+    icon: ImageVector,
+    badgeContainerColor: Color,
+    badgeIconColor: Color,
     expanded: Boolean,
     onToggle: () -> Unit,
     content: @Composable () -> Unit
@@ -1208,7 +1322,11 @@ private fun CollapsibleSectionCard(
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (expanded) badgeIconColor.copy(alpha = 0.28f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (expanded) 2.dp else 1.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1216,10 +1334,24 @@ private fun CollapsibleSectionCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onToggle)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(badgeContainerColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = badgeIconColor,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
@@ -1236,11 +1368,10 @@ private fun CollapsibleSectionCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.width(8.dp))
                 Icon(
                     imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     contentDescription = if (expanded) "Collapse" else "Expand",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = if (expanded) badgeIconColor else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             AnimatedVisibility(visible = expanded) {
@@ -1263,6 +1394,7 @@ private fun SettingsActionRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
     trailingActionLabel: String? = null,
     onTrailingAction: (() -> Unit)? = null,
     onClick: () -> Unit
@@ -1277,7 +1409,7 @@ private fun SettingsActionRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = iconTint,
             modifier = Modifier.size(22.dp)
         )
         Spacer(Modifier.width(12.dp))

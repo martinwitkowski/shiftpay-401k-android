@@ -23,13 +23,23 @@ private val DarkColorScheme = darkColorScheme(
     onTertiary = onTertiaryDark,
     tertiaryContainer = tertiaryContainerDark,
     onTertiaryContainer = onTertiaryContainerDark,
+    error = errorDark,
+    onError = onErrorDark,
+    errorContainer = errorContainerDark,
+    onErrorContainer = onErrorContainerDark,
     background = backgroundDark,
     onBackground = onBackgroundDark,
     surface = surfaceDark,
     onSurface = onSurfaceDark,
     surfaceVariant = surfaceVariantDark,
     onSurfaceVariant = onSurfaceVariantDark,
-    outline = outlineDark
+    surfaceContainerLowest = backgroundDark,
+    surfaceContainerLow = surfaceDark,
+    surfaceContainer = surfaceDark,
+    surfaceContainerHigh = surfaceVariantDark,
+    surfaceContainerHighest = surfaceVariantDark,
+    outline = outlineDark,
+    outlineVariant = outlineVariantDark
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -45,13 +55,23 @@ private val LightColorScheme = lightColorScheme(
     onTertiary = onTertiaryLight,
     tertiaryContainer = tertiaryContainerLight,
     onTertiaryContainer = onTertiaryContainerLight,
+    error = errorLight,
+    onError = onErrorLight,
+    errorContainer = errorContainerLight,
+    onErrorContainer = onErrorContainerLight,
     background = backgroundLight,
     onBackground = onBackgroundLight,
     surface = surfaceLight,
     onSurface = onSurfaceLight,
     surfaceVariant = surfaceVariantLight,
     onSurfaceVariant = onSurfaceVariantLight,
-    outline = outlineLight
+    surfaceContainerLowest = surfaceLight,
+    surfaceContainerLow = surfaceLight,
+    surfaceContainer = surfaceLight,
+    surfaceContainerHigh = surfaceVariantLight,
+    surfaceContainerHighest = surfaceVariantLight,
+    outline = outlineLight,
+    outlineVariant = outlineVariantLight
 )
 
 @Composable

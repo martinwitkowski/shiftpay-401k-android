@@ -1,6 +1,7 @@
 package com.shiftpay.timetracker.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -26,7 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +41,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -51,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -68,10 +73,18 @@ import com.shiftpay.timetracker.model.Calculator401kSettings
 import com.shiftpay.timetracker.model.Contribution401kType
 import com.shiftpay.timetracker.ui.Formatters
 import com.shiftpay.timetracker.ui.ShiftPayUiState
+import com.shiftpay.timetracker.ui.theme.DeductionRoseTintDark
+import com.shiftpay.timetracker.ui.theme.DeductionRoseTintLight
+import com.shiftpay.timetracker.ui.theme.InvestIndigoEnd
+import com.shiftpay.timetracker.ui.theme.InvestVioletStart
 import com.shiftpay.timetracker.ui.theme.NegativeRed
 import com.shiftpay.timetracker.ui.theme.NegativeRedDark
 import com.shiftpay.timetracker.ui.theme.PositiveGreen
 import com.shiftpay.timetracker.ui.theme.PositiveGreenDark
+import com.shiftpay.timetracker.ui.theme.RothPurple
+import com.shiftpay.timetracker.ui.theme.RothPurpleDark
+import com.shiftpay.timetracker.ui.theme.VioletTintDark
+import com.shiftpay.timetracker.ui.theme.VioletTintLight
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -90,6 +103,9 @@ fun Calculator401kTab(
     val darkTheme = isSystemInDarkTheme()
     val positiveColor = if (darkTheme) PositiveGreenDark else PositiveGreen
     val negativeColor = if (darkTheme) NegativeRedDark else NegativeRed
+    val violetAccent = if (darkTheme) RothPurpleDark else RothPurple
+    val violetTint = if (darkTheme) VioletTintDark else VioletTintLight
+    val milestone35 = result.milestones.lastOrNull()
 
     var customGrossText by remember { mutableStateOf(Formatters.decimalInput(calc.customAnnualGross)) }
     var weeklyRegText by remember { mutableStateOf(Formatters.decimalInput(calc.expectedWeeklyRegularHours)) }
@@ -119,153 +135,302 @@ fun Calculator401kTab(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Contribution Change / What-If Card
+        // 1. Vibrant Violet-to-Indigo Hero Banner + Contribution Boost Controls
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.TrendingUp,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Violet-to-Indigo Gradient Hero Banner emphasizing savings & compound growth boost
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(InvestVioletStart, InvestIndigoEnd)
+                                )
                             )
-                            Spacer(Modifier.width(8.dp))
+                            .padding(horizontal = 18.dp, vertical = 18.dp)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(Color.White.copy(alpha = 0.2f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.TrendingUp,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "35-Year Growth Boost",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color.White.copy(alpha = 0.2f)
+                                ) {
+                                    Text(
+                                        text = "${Formatters.percent(pay.totalActive401kPercent)} → ${Formatters.percent(calc.totalAdjusted401kPercent)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            if (milestone35 != null) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = Formatters.wholeCurrency(milestone35.adjustedProjectedBalance),
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                val diff35 = milestone35.balanceDifference
+                                val gainBadgeColor = when {
+                                    diff35 > 1.0 -> Color(0xFF10B981)
+                                    diff35 < -1.0 -> Color(0xFFF43F5E)
+                                    else -> Color.White.copy(alpha = 0.22f)
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = gainBadgeColor
+                                ) {
+                                    Text(
+                                        text = when {
+                                            diff35 > 1.0 -> "${Formatters.signedCurrency(diff35, whole = true)} more in 35 yrs"
+                                            diff35 < -1.0 -> "${Formatters.signedCurrency(diff35, whole = true)} less in 35 yrs"
+                                            else -> "Bump +1% to +5% below to see extra growth"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                        Text(
+                                            text = "Extra Saved / Yr",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = Formatters.signedCurrency(result.annualTotal401kDelta, whole = true),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                        Text(
+                                            text = "Take-Home / Check",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = Formatters.signedCurrency(result.perPaycheckTakeHomeDelta),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        val typeOptions = listOf(
+                            Contribution401kType.TRADITIONAL to "Trad",
+                            Contribution401kType.ROTH to "Roth",
+                            Contribution401kType.SPLIT to "Split"
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            typeOptions.forEachIndexed { index, (type, label) ->
+                                SegmentedButton(
+                                    shape = SegmentedButtonDefaults.itemShape(index = index, count = typeOptions.size),
+                                    selected = calc.adjustedContributionType == type,
+                                    onClick = {
+                                        onUpdateCalculatorSettings { current ->
+                                            val updated = current.copy(adjustedContributionType = type)
+                                            when (type) {
+                                                Contribution401kType.ROTH -> if (updated.adjustedRothPercent == 0.0 && updated.adjustedTraditionalPercent > 0.0) {
+                                                    updated.copy(adjustedRothPercent = updated.adjustedTraditionalPercent)
+                                                } else updated
+                                                Contribution401kType.TRADITIONAL -> if (updated.adjustedTraditionalPercent == 0.0 && updated.adjustedRothPercent > 0.0) {
+                                                    updated.copy(adjustedTraditionalPercent = updated.adjustedRothPercent)
+                                                } else updated
+                                                Contribution401kType.SPLIT -> updated
+                                            }
+                                        }
+                                    },
+                                    label = { Text(label, maxLines = 1, softWrap = false) }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        if (calc.adjustedContributionType == Contribution401kType.TRADITIONAL ||
+                            calc.adjustedContributionType == Contribution401kType.SPLIT
+                        ) {
+                            ContributionSliderControl(
+                                label = "New Traditional 401(k)",
+                                percent = calc.adjustedTraditionalPercent,
+                                accentColor = positiveColor,
+                                onChange = { newVal ->
+                                    onUpdateCalculatorSettings { it.copy(adjustedTraditionalPercent = newVal) }
+                                }
+                            )
+                        }
+
+                        if (calc.adjustedContributionType == Contribution401kType.ROTH ||
+                            calc.adjustedContributionType == Contribution401kType.SPLIT
+                        ) {
+                            if (calc.adjustedContributionType == Contribution401kType.SPLIT) {
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            ContributionSliderControl(
+                                label = "New Roth 401(k)",
+                                percent = calc.adjustedRothPercent,
+                                accentColor = violetAccent,
+                                onChange = { newVal ->
+                                    onUpdateCalculatorSettings { it.copy(adjustedRothPercent = newVal) }
+                                }
+                            )
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Quick Boost",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(4.dp))
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(-1.0, 1.0, 2.0, 3.0, 5.0).forEach { delta ->
+                                val isBoost = delta > 0
+                                val sign = if (isBoost) "+" else ""
+                                AssistChip(
+                                    onClick = {
+                                        onUpdateCalculatorSettings { current ->
+                                            when (current.adjustedContributionType) {
+                                                Contribution401kType.ROTH -> current.copy(
+                                                    adjustedRothPercent = (current.adjustedRothPercent + delta).coerceIn(0.0, 35.0)
+                                                )
+                                                else -> current.copy(
+                                                    adjustedTraditionalPercent = (current.adjustedTraditionalPercent + delta).coerceIn(0.0, 35.0)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    colors = AssistChipDefaults.assistChipColors(
+                                        containerColor = if (isBoost) violetTint else MaterialTheme.colorScheme.surfaceVariant,
+                                        labelColor = if (isBoost) violetAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isBoost) violetAccent.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                    ),
+                                    label = {
+                                        Text(
+                                            text = "$sign${delta.toInt()}%",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Button(
+                            onClick = onApplyAdjustedToDeductions,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Adjust 401(k)",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "Apply ${Formatters.percent(calc.totalAdjusted401kPercent)} to My Deductions",
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = "Now: ${Formatters.percent(pay.totalActive401kPercent)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    val typeOptions = listOf(
-                        Contribution401kType.TRADITIONAL to "Trad",
-                        Contribution401kType.ROTH to "Roth",
-                        Contribution401kType.SPLIT to "Split"
-                    )
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        typeOptions.forEachIndexed { index, (type, label) ->
-                            SegmentedButton(
-                                shape = SegmentedButtonDefaults.itemShape(index = index, count = typeOptions.size),
-                                selected = calc.adjustedContributionType == type,
-                                onClick = {
-                                    onUpdateCalculatorSettings { current ->
-                                        val updated = current.copy(adjustedContributionType = type)
-                                        when (type) {
-                                            Contribution401kType.ROTH -> if (updated.adjustedRothPercent == 0.0 && updated.adjustedTraditionalPercent > 0.0) {
-                                                updated.copy(adjustedRothPercent = updated.adjustedTraditionalPercent)
-                                            } else updated
-                                            Contribution401kType.TRADITIONAL -> if (updated.adjustedTraditionalPercent == 0.0 && updated.adjustedRothPercent > 0.0) {
-                                                updated.copy(adjustedTraditionalPercent = updated.adjustedRothPercent)
-                                            } else updated
-                                            Contribution401kType.SPLIT -> updated
-                                        }
-                                    }
-                                },
-                                label = { Text(label, maxLines = 1, softWrap = false) }
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-
-                    if (calc.adjustedContributionType == Contribution401kType.TRADITIONAL ||
-                        calc.adjustedContributionType == Contribution401kType.SPLIT
-                    ) {
-                        ContributionSliderControl(
-                            label = "New Traditional 401(k)",
-                            percent = calc.adjustedTraditionalPercent,
-                            onChange = { newVal ->
-                                onUpdateCalculatorSettings { it.copy(adjustedTraditionalPercent = newVal) }
-                            }
-                        )
-                    }
-
-                    if (calc.adjustedContributionType == Contribution401kType.ROTH ||
-                        calc.adjustedContributionType == Contribution401kType.SPLIT
-                    ) {
-                        if (calc.adjustedContributionType == Contribution401kType.SPLIT) {
-                            Spacer(Modifier.height(8.dp))
-                        }
-                        ContributionSliderControl(
-                            label = "New Roth 401(k)",
-                            percent = calc.adjustedRothPercent,
-                            onChange = { newVal ->
-                                onUpdateCalculatorSettings { it.copy(adjustedRothPercent = newVal) }
-                            }
-                        )
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(-3.0, -1.0, 1.0, 3.0).forEach { delta ->
-                            val sign = if (delta > 0) "+" else ""
-                            AssistChip(
-                                onClick = {
-                                    onUpdateCalculatorSettings { current ->
-                                        when (current.adjustedContributionType) {
-                                            Contribution401kType.ROTH -> current.copy(
-                                                adjustedRothPercent = (current.adjustedRothPercent + delta).coerceIn(0.0, 35.0)
-                                            )
-                                            else -> current.copy(
-                                                adjustedTraditionalPercent = (current.adjustedTraditionalPercent + delta).coerceIn(0.0, 35.0)
-                                            )
-                                        }
-                                    }
-                                },
-                                label = { Text("$sign${delta.toInt()}%", maxLines = 1, softWrap = false) }
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    Button(
-                        onClick = onApplyAdjustedToDeductions,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Apply ${Formatters.percent(calc.totalAdjusted401kPercent)} to My Deductions",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
             }
@@ -468,6 +633,7 @@ fun Calculator401kTab(
 private fun ContributionSliderControl(
     label: String,
     percent: Double,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
     onChange: (Double) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -479,14 +645,14 @@ private fun ContributionSliderControl(
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
             )
             Text(
                 text = Formatters.percent(percent),
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.ExtraBold,
+                color = accentColor,
                 maxLines = 1,
                 softWrap = false
             )
@@ -497,6 +663,11 @@ private fun ContributionSliderControl(
                 val snapped = (raw * 2f).roundToInt() / 2.0
                 onChange(snapped)
             },
+            colors = SliderDefaults.colors(
+                thumbColor = accentColor,
+                activeTrackColor = accentColor,
+                inactiveTrackColor = accentColor.copy(alpha = 0.22f)
+            ),
             valueRange = 0f..30f
         )
     }
@@ -509,6 +680,9 @@ private fun OneYearImpactCard(
     positiveColor: Color,
     negativeColor: Color
 ) {
+    val darkTheme = isSystemInDarkTheme()
+    val violetAccent = if (darkTheme) RothPurpleDark else RothPurple
+    val violetTint = if (darkTheme) VioletTintDark else VioletTintLight
     val current = result.currentScenario
     val adjusted = result.adjustedScenario
     val totalDeltaColor = if (result.annualTotal401kDelta >= 0) positiveColor else negativeColor
@@ -516,7 +690,9 @@ private fun OneYearImpactCard(
 
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -524,7 +700,7 @@ private fun OneYearImpactCard(
                 text = "1-Year 401(k) Savings Impact",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
+                color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.height(10.dp))
 
@@ -534,21 +710,22 @@ private fun OneYearImpactCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.weight(1f)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(
                             text = "You Save / Yr",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
                             maxLines = 1
                         )
                         Text(
                             text = Formatters.wholeCurrency(adjusted.annualEmployeeContribution),
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
@@ -557,7 +734,7 @@ private fun OneYearImpactCard(
                             text = "${Formatters.signedCurrency(result.annualContributionDelta, whole = true)} vs now",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (result.annualContributionDelta >= 0) positiveColor else negativeColor,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -566,21 +743,22 @@ private fun OneYearImpactCard(
 
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
+                    color = violetTint,
                     modifier = Modifier.weight(1f)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(
                             text = "Total w/ Match",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                            color = violetAccent,
                             maxLines = 1
                         )
                         Text(
                             text = Formatters.wholeCurrency(adjusted.annualTotalInto401k),
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = violetAccent,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
@@ -589,7 +767,7 @@ private fun OneYearImpactCard(
                             text = "${Formatters.signedCurrency(result.annualTotal401kDelta, whole = true)}/yr",
                             style = MaterialTheme.typography.labelSmall,
                             color = totalDeltaColor,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -601,7 +779,7 @@ private fun OneYearImpactCard(
 
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -626,6 +804,7 @@ private fun OneYearImpactCard(
                         Text(
                             text = "Est. annual tax savings from Traditional 401(k): ${Formatters.wholeCurrency(adjusted.estimatedAnnualTaxSavings)}/yr",
                             style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
                             color = positiveColor
                         )
                     }
@@ -649,9 +828,10 @@ private fun GrowthChartCard(
     currentPercent: Double,
     adjustedPercent: Double
 ) {
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val currentLineColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+    val darkTheme = isSystemInDarkTheme()
+    val emeraldLineColor = if (darkTheme) PositiveGreenDark else PositiveGreen
+    val violetLineColor = if (darkTheme) RothPurpleDark else RothPurple
+    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
     val surfaceColor = MaterialTheme.colorScheme.surface
 
     val maxVal = remember(points) {
@@ -660,9 +840,10 @@ private fun GrowthChartCard(
     }
 
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = surfaceColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -673,8 +854,8 @@ private fun GrowthChartCard(
             )
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                LegendItem(color = primaryColor, label = "New (${Formatters.percent(adjustedPercent)})")
-                LegendItem(color = currentLineColor, label = "Current (${Formatters.percent(currentPercent)})")
+                LegendItem(color = emeraldLineColor, label = "New (${Formatters.percent(adjustedPercent)})")
+                LegendItem(color = violetLineColor, label = "Current (${Formatters.percent(currentPercent)})")
             }
 
             Spacer(Modifier.height(12.dp))
@@ -682,12 +863,12 @@ private fun GrowthChartCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(190.dp)
+                    .height(194.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .width(56.dp)
-                        .height(166.dp),
+                        .height(170.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
@@ -717,13 +898,14 @@ private fun GrowthChartCard(
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(166.dp)
+                            .height(170.dp)
                     ) {
                         if (points.size < 2) return@Canvas
                         val w = size.width
                         val h = size.height
                         val padY = 8.dp.toPx()
                         val usableH = h - padY * 2
+                        val baseY = padY + usableH
 
                         listOf(0f, 0.5f, 1f).forEach { frac ->
                             val y = padY + usableH * frac
@@ -738,6 +920,33 @@ private fun GrowthChartCard(
                         fun xForYear(year: Int): Float = (year.toFloat() / RetirementCalculator.MAX_PROJECTION_YEARS) * w
                         fun yForVal(v: Double): Float = padY + usableH * (1f - (v / maxVal).toFloat().coerceIn(0f, 1f))
 
+                        // Subtle emerald gradient fill underneath the adjusted trajectory
+                        val areaPath = Path()
+                        points.forEachIndexed { idx, pt ->
+                            val x = xForYear(pt.year)
+                            val y = yForVal(pt.adjustedBalance)
+                            if (idx == 0) {
+                                areaPath.moveTo(x, baseY)
+                                areaPath.lineTo(x, y)
+                            } else {
+                                areaPath.lineTo(x, y)
+                            }
+                        }
+                        areaPath.lineTo(xForYear(points.last().year), baseY)
+                        areaPath.close()
+                        drawPath(
+                            path = areaPath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    emeraldLineColor.copy(alpha = 0.24f),
+                                    emeraldLineColor.copy(alpha = 0.02f)
+                                ),
+                                startY = padY,
+                                endY = baseY
+                            )
+                        )
+
+                        // Current baseline trajectory in vibrant violet dashed stroke
                         val currentPath = Path()
                         points.forEachIndexed { idx, pt ->
                             val x = xForYear(pt.year)
@@ -746,14 +955,15 @@ private fun GrowthChartCard(
                         }
                         drawPath(
                             path = currentPath,
-                            color = currentLineColor,
+                            color = violetLineColor,
                             style = Stroke(
-                                width = 2.5.dp.toPx(),
+                                width = 2.75.dp.toPx(),
                                 cap = StrokeCap.Round,
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
                             )
                         )
 
+                        // Adjusted growth trajectory in bold vibrant emerald
                         val adjustedPath = Path()
                         points.forEachIndexed { idx, pt ->
                             val x = xForYear(pt.year)
@@ -762,16 +972,17 @@ private fun GrowthChartCard(
                         }
                         drawPath(
                             path = adjustedPath,
-                            color = primaryColor,
-                            style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+                            color = emeraldLineColor,
+                            style = Stroke(width = 3.75.dp.toPx(), cap = StrokeCap.Round)
                         )
 
                         RetirementCalculator.MILESTONE_YEARS.forEach { yr ->
                             val pt = points.getOrNull(yr) ?: return@forEach
                             val x = xForYear(yr)
                             val y = yForVal(pt.adjustedBalance)
-                            drawCircle(color = surfaceColor, radius = 5.5.dp.toPx(), center = Offset(x, y))
-                            drawCircle(color = primaryColor, radius = 3.8.dp.toPx(), center = Offset(x, y))
+                            drawCircle(color = emeraldLineColor.copy(alpha = 0.22f), radius = 8.dp.toPx(), center = Offset(x, y))
+                            drawCircle(color = surfaceColor, radius = 5.2.dp.toPx(), center = Offset(x, y))
+                            drawCircle(color = emeraldLineColor, radius = 3.6.dp.toPx(), center = Offset(x, y))
                         }
                     }
 
@@ -808,7 +1019,8 @@ private fun LegendItem(color: Color, label: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             softWrap = false
         )
@@ -823,10 +1035,16 @@ private fun MilestonesCard(
     positiveColor: Color,
     negativeColor: Color
 ) {
+    val darkTheme = isSystemInDarkTheme()
+    val violetAccent = if (darkTheme) RothPurpleDark else RothPurple
+    val violetTint = if (darkTheme) VioletTintDark else VioletTintLight
+    val negativeTint = if (darkTheme) DeductionRoseTintDark else DeductionRoseTintLight
+
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -844,10 +1062,17 @@ private fun MilestonesCard(
             Spacer(Modifier.height(12.dp))
 
             milestones.forEachIndexed { idx, milestone ->
+                val isGain = milestone.balanceDifference > 1.0
+                val isLoss = milestone.balanceDifference < -1.0
                 val diffColor = when {
-                    milestone.balanceDifference > 1.0 -> positiveColor
-                    milestone.balanceDifference < -1.0 -> negativeColor
+                    isGain -> positiveColor
+                    isLoss -> negativeColor
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                val diffBadgeBg = when {
+                    isGain -> MaterialTheme.colorScheme.primaryContainer
+                    isLoss -> negativeTint
+                    else -> MaterialTheme.colorScheme.surfaceVariant
                 }
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -859,13 +1084,13 @@ private fun MilestonesCard(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
+                            color = violetTint
                         ) {
                             Text(
                                 text = "${milestone.years}y",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = violetAccent,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -891,14 +1116,21 @@ private fun MilestonesCard(
                         }
 
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = Formatters.signedCurrency(milestone.balanceDifference, whole = true),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = diffColor,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = diffBadgeBg
+                            ) {
+                                Text(
+                                    text = Formatters.signedCurrency(milestone.balanceDifference, whole = true),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = diffColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = "growth ${Formatters.compactCurrency(milestone.adjustedInvestmentGrowth)}",
                                 style = MaterialTheme.typography.labelSmall,

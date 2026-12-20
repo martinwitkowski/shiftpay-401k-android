@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
@@ -53,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shiftpay.timetracker.ui.screens.Calculator401kTab
 import com.shiftpay.timetracker.ui.screens.DeductionsTab
 import com.shiftpay.timetracker.ui.screens.TimeTrackerTab
+import com.shiftpay.timetracker.ui.screens.YearProjectionTab
 import com.shiftpay.timetracker.ui.theme.HeroCobaltEnd
 import com.shiftpay.timetracker.ui.theme.HeroEmeraldStart
 import com.shiftpay.timetracker.ui.theme.HeroTealMid
@@ -66,8 +68,9 @@ private enum class AppTab(
     val subtitle: String,
     val icon: ImageVector
 ) {
-    TIME_LOG("Time Log", "ShiftPay 401k", "Paycheck & Overtime Tracker", Icons.Default.Schedule),
-    CALCULATOR_401K("401(k)", "401(k) Calculator", "Compound Growth Simulator", Icons.Default.Savings),
+    TIME_LOG("Shift Pay", "ShiftPay", "Shift & Income Tracker", Icons.Default.Schedule),
+    YEAR_PROJECTION("Year", "Year Projection", "Annual Run-Rate & Tax Outlook", Icons.Default.BarChart),
+    CALCULATOR_401K("Invest", "Invest & 401(k)", "Compound Growth Simulator", Icons.Default.Savings),
     SETTINGS("Settings", "Settings", "Rates, Taxes & Sync", Icons.Default.Settings)
 }
 
@@ -76,7 +79,8 @@ private enum class AppTab(
 fun ShiftPayApp(viewModel: ShiftPayViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
-    val selectedTab = AppTab.entries[selectedTabIndex]
+    val safeTabIndex = selectedTabIndex.coerceIn(0, AppTab.entries.lastIndex)
+    val selectedTab = AppTab.entries[safeTabIndex]
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -100,6 +104,7 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
 
     val badgeGradient = when (selectedTab) {
         AppTab.TIME_LOG -> listOf(HeroEmeraldStart, HeroTealMid, HeroCobaltEnd)
+        AppTab.YEAR_PROJECTION -> listOf(HeroCobaltEnd, LocationBlue, HeroEmeraldStart)
         AppTab.CALCULATOR_401K -> listOf(InvestVioletStart, InvestIndigoEnd)
         AppTab.SETTINGS -> listOf(HeroCobaltEnd, LocationBlue)
     }
@@ -175,7 +180,7 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
                     tonalElevation = 0.dp
                 ) {
                     AppTab.entries.forEachIndexed { index, tab ->
-                        val isSelected = selectedTabIndex == index
+                        val isSelected = safeTabIndex == index
                         NavigationBarItem(
                             selected = isSelected,
                             onClick = { selectedTabIndex = index },
@@ -185,7 +190,8 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
                                     text = tab.title,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
                             colors = NavigationBarItemDefaults.colors(
@@ -209,12 +215,20 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
             AppTab.TIME_LOG -> TimeTrackerTab(
                 uiState = uiState,
                 onSelectFilter = viewModel::selectFilter,
+                onSelectProjectionYear = viewModel::selectProjectionYear,
                 onStepPayrollPeriod = viewModel::stepPayrollPeriod,
                 onResetPayrollToCurrent = viewModel::resetPayrollPeriodToCurrent,
                 onFillRecurringForPayroll = viewModel::fillRecurringForActivePayroll,
                 onSaveEntry = viewModel::upsertTimeEntry,
                 onUpdateEntryQuickDetails = viewModel::updateEntryQuickDetails,
                 onDeleteEntry = viewModel::deleteTimeEntry,
+                modifier = contentModifier
+            )
+            AppTab.YEAR_PROJECTION -> YearProjectionTab(
+                uiState = uiState,
+                onSelectProjectionYear = viewModel::selectProjectionYear,
+                onNavigateToShiftPay = { selectedTabIndex = AppTab.TIME_LOG.ordinal },
+                onNavigateToInvest = { selectedTabIndex = AppTab.CALCULATOR_401K.ordinal },
                 modifier = contentModifier
             )
             AppTab.CALCULATOR_401K -> Calculator401kTab(

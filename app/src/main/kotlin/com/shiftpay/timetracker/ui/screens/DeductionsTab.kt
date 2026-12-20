@@ -1201,7 +1201,7 @@ fun DeductionsTab(
                                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/csv"
                                         putExtra(Intent.EXTRA_STREAM, uri)
-                                        putExtra(Intent.EXTRA_SUBJECT, "ShiftPay 401k Backup CSV")
+                                        putExtra(Intent.EXTRA_SUBJECT, "ShiftPay Backup CSV")
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
                                     context.startActivity(

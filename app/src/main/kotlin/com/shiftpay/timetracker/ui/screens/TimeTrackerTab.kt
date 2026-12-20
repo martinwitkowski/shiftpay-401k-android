@@ -2,8 +2,10 @@ package com.shiftpay.timetracker.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -63,23 +66,32 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shiftpay.timetracker.domain.PayCalculator
 import com.shiftpay.timetracker.domain.PayrollPeriodCalculator
 import com.shiftpay.timetracker.domain.PayrollWindow
 import com.shiftpay.timetracker.domain.PeriodPaySummary
+import com.shiftpay.timetracker.domain.YearProjectionCalculator
+import com.shiftpay.timetracker.domain.YearProjectionSummary
 import com.shiftpay.timetracker.model.MAX_SHIFT_DESCRIPTION_LENGTH
 import com.shiftpay.timetracker.model.MAX_SHIFT_LOCATION_LENGTH
 import com.shiftpay.timetracker.model.PayPeriodFilter
@@ -121,6 +133,7 @@ import java.time.ZoneOffset
 fun TimeTrackerTab(
     uiState: ShiftPayUiState,
     onSelectFilter: (PayPeriodFilter) -> Unit,
+    onSelectProjectionYear: (Int) -> Unit,
     onStepPayrollPeriod: (Int) -> Unit,
     onResetPayrollToCurrent: () -> Unit,
     onFillRecurringForPayroll: () -> Unit,
@@ -245,6 +258,14 @@ fun TimeTrackerTab(
                     summary = uiState.periodSummary,
                     settings = uiState.paySettings,
                     periodLabel = periodHeader
+                )
+            }
+
+            // 3b. Interactive Monthly Income Bar Chart (updates live as shifts change!)
+            item {
+                MonthlyIncomeChartCard(
+                    projection = uiState.yearProjection,
+                    onSelectYear = onSelectProjectionYear
                 )
             }
 
@@ -913,6 +934,483 @@ private fun PaySummaryHeroCard(
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class MonthlyChartMode(val label: String) {
+    GROSS_VS_NET("Gross vs Net"),
+    STRAIGHT_VS_OT("Straight vs OT")
+}
+
+@Composable
+private fun MonthlyIncomeChartCard(
+    projection: YearProjectionSummary,
+    onSelectYear: (Int) -> Unit
+) {
+    val darkTheme = isSystemInDarkTheme()
+    val emeraldColor = if (darkTheme) PositiveGreenDark else PositiveGreen
+    val cobaltColor = if (darkTheme) LocationBlueDark else HeroCobaltEnd
+    val amberColor = if (darkTheme) OvertimeAmberDark else OvertimeAmber
+    val inspectTint = if (darkTheme) StraightBlueTintDark else StraightBlueTintLight
+    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+    val emptyTickColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+
+    var chartMode by remember { mutableStateOf(MonthlyChartMode.GROSS_VS_NET) }
+    val defaultMonthIdx = remember(projection.monthlyPoints, projection.year) {
+        val lastLogged = projection.monthlyPoints.indexOfLast { it.hasLoggedShifts }
+        if (lastLogged in 0..11) lastLogged else (LocalDate.now().monthValue - 1).coerceIn(0, 11)
+    }
+    var selectedMonthIdx by remember { mutableIntStateOf(defaultMonthIdx) }
+    LaunchedEffect(projection.year, defaultMonthIdx) {
+        selectedMonthIdx = defaultMonthIdx
+    }
+
+    val months = projection.monthlyPoints
+    val selectedMonth = months.getOrNull(selectedMonthIdx)
+    val maxBarValue = remember(months, chartMode) {
+        val rawMax = when (chartMode) {
+            MonthlyChartMode.GROSS_VS_NET -> months.maxOfOrNull { maxOf(it.grossPay, it.netPay) } ?: 0.0
+            MonthlyChartMode.STRAIGHT_VS_OT -> months.maxOfOrNull { maxOf(it.straightPay, it.overtimePay) } ?: 0.0
+        }
+        maxOf(rawMax * 1.12, 100.0)
+    }
+
+    val primaryBarColor = if (chartMode == MonthlyChartMode.GROSS_VS_NET) emeraldColor else cobaltColor
+    val secondaryBarColor = if (chartMode == MonthlyChartMode.GROSS_VS_NET) cobaltColor else amberColor
+    val primaryLegendLabel = if (chartMode == MonthlyChartMode.GROSS_VS_NET) "Gross" else "Straight"
+    val secondaryLegendLabel = if (chartMode == MonthlyChartMode.GROSS_VS_NET) "Net" else "Overtime"
+
+    val availableYears = projection.availableYears
+    val currentYearIdx = availableYears.indexOf(projection.year)
+    val canGoPrevYear = currentYearIdx > 0
+    val canGoNextYear = currentYearIdx >= 0 && currentYearIdx < availableYears.lastIndex
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            // Card Header: Title + YTD badge + Year Switcher
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Monthly Income",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (projection.hasData) {
+                            "YTD Gross ${Formatters.wholeCurrency(projection.ytdGross)} · Net ${Formatters.wholeCurrency(projection.ytdNet)}"
+                        } else {
+                            "Log shifts to see monthly bars update live"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = if (availableYears.size > 1) 2.dp else 10.dp, vertical = 2.dp)
+                    ) {
+                        if (availableYears.size > 1) {
+                            IconButton(
+                                onClick = { if (canGoPrevYear) onSelectYear(availableYears[currentYearIdx - 1]) },
+                                enabled = canGoPrevYear,
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ChevronLeft,
+                                    contentDescription = "Previous year",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = if (canGoPrevYear) 1f else 0.35f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = projection.year.toString(),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                        if (availableYears.size > 1) {
+                            IconButton(
+                                onClick = { if (canGoNextYear) onSelectYear(availableYears[currentYearIdx + 1]) },
+                                enabled = canGoNextYear,
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Next year",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = if (canGoNextYear) 1f else 0.35f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Mode Toggle Chips + Legend
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MonthlyChartMode.entries.forEach { mode ->
+                        val isSelected = chartMode == mode
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { chartMode = mode },
+                            label = {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = if (mode == MonthlyChartMode.GROSS_VS_NET) emeraldColor else cobaltColor,
+                                selectedLabelColor = Color.White,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = Color.Transparent,
+                                selectedBorderColor = Color.Transparent
+                            )
+                        )
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(primaryBarColor)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = primaryLegendLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(secondaryBarColor)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = secondaryLegendLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // 12-Month Canvas Bar Chart
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(164.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(44.dp)
+                        .height(136.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = Formatters.compactCurrency(maxBarValue),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = Formatters.compactCurrency(maxBarValue * 0.5),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "$0",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(136.dp)
+                            .pointerInput(months) {
+                                detectTapGestures { offset ->
+                                    if (size.width > 0) {
+                                        val tappedIdx = ((offset.x / size.width) * 12f).toInt().coerceIn(0, 11)
+                                        selectedMonthIdx = tappedIdx
+                                    }
+                                }
+                            }
+                    ) {
+                        val w = size.width
+                        val h = size.height
+                        val topPad = 6.dp.toPx()
+                        val bottomPad = 4.dp.toPx()
+                        val usableH = (h - topPad - bottomPad).coerceAtLeast(1f)
+                        val baseY = topPad + usableH
+
+                        listOf(0f, 0.5f, 1f).forEach { frac ->
+                            val y = topPad + usableH * frac
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(0f, y),
+                                end = Offset(w, y),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                        }
+
+                        val slotW = w / 12f
+                        val innerGap = 1.5.dp.toPx()
+                        val barW = ((slotW * 0.72f) - innerGap) / 2f
+                        val cornerR = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+
+                        months.forEachIndexed { idx, month ->
+                            val slotLeft = idx * slotW
+                            val isSelected = idx == selectedMonthIdx
+
+                            if (isSelected) {
+                                drawRoundRect(
+                                    color = primaryBarColor.copy(alpha = 0.12f),
+                                    topLeft = Offset(slotLeft + 1.dp.toPx(), topPad),
+                                    size = Size((slotW - 2.dp.toPx()).coerceAtLeast(1f), usableH),
+                                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                                )
+                            }
+
+                            val v1 = if (chartMode == MonthlyChartMode.GROSS_VS_NET) month.grossPay else month.straightPay
+                            val v2 = if (chartMode == MonthlyChartMode.GROSS_VS_NET) month.netPay else month.overtimePay
+                            val alpha = if (isSelected) 1f else 0.76f
+                            val pairStartX = slotLeft + (slotW - (barW * 2f + innerGap)) / 2f
+
+                            if (v1 > 0.01) {
+                                val h1 = ((v1 / maxBarValue).toFloat().coerceIn(0f, 1f) * usableH).coerceAtLeast(3.dp.toPx())
+                                drawRoundRect(
+                                    color = primaryBarColor.copy(alpha = alpha),
+                                    topLeft = Offset(pairStartX, baseY - h1),
+                                    size = Size(barW.coerceAtLeast(2f), h1),
+                                    cornerRadius = cornerR
+                                )
+                            }
+                            if (v2 > 0.01) {
+                                val h2 = ((v2 / maxBarValue).toFloat().coerceIn(0f, 1f) * usableH).coerceAtLeast(3.dp.toPx())
+                                drawRoundRect(
+                                    color = secondaryBarColor.copy(alpha = alpha),
+                                    topLeft = Offset(pairStartX + barW + innerGap, baseY - h2),
+                                    size = Size(barW.coerceAtLeast(2f), h2),
+                                    cornerRadius = cornerR
+                                )
+                            }
+                            if (v1 <= 0.01 && v2 <= 0.01) {
+                                drawCircle(
+                                    color = if (isSelected) primaryBarColor else emptyTickColor,
+                                    radius = 2.dp.toPx(),
+                                    center = Offset(slotLeft + slotW / 2f, baseY - 2.dp.toPx())
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    // Interactive J F M A M J J A S O N D Month Selector Row
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        YearProjectionCalculator.MONTH_INITIALS.forEachIndexed { idx, initial ->
+                            val isSelected = idx == selectedMonthIdx
+                            val hasShifts = months.getOrNull(idx)?.hasLoggedShifts == true
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isSelected) primaryBarColor.copy(alpha = 0.16f) else Color.Transparent)
+                                    .clickable { selectedMonthIdx = idx }
+                                    .padding(vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = initial,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = when {
+                                        isSelected -> FontWeight.ExtraBold
+                                        hasShifts -> FontWeight.Bold
+                                        else -> FontWeight.Normal
+                                    },
+                                    color = when {
+                                        isSelected -> primaryBarColor
+                                        hasShifts -> MaterialTheme.colorScheme.onSurface
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Selected Month Inspector Strip
+            if (selectedMonth != null) {
+                Spacer(Modifier.height(10.dp))
+                val totalMonthHours = selectedMonth.straightHours + selectedMonth.overtimeHours
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = inspectTint,
+                    border = BorderStroke(1.dp, primaryBarColor.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${selectedMonth.monthLabel} ${selectedMonth.year}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                text = if (selectedMonth.hasLoggedShifts) {
+                                    val shiftWord = if (selectedMonth.shiftCount == 1) "shift" else "shifts"
+                                    "${selectedMonth.shiftCount} $shiftWord · ${Formatters.hours(totalMonthHours)}"
+                                } else {
+                                    "No shifts logged"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Gross",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = Formatters.currency(selectedMonth.grossPay),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = emeraldColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Est. Net",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = Formatters.currency(selectedMonth.netPay),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = cobaltColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "OT Pay",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = Formatters.currency(selectedMonth.overtimePay),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = amberColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }

@@ -16,6 +16,8 @@ import com.shiftpay.timetracker.domain.PeriodPaySummary
 import com.shiftpay.timetracker.domain.RecurringShiftGenerator
 import com.shiftpay.timetracker.domain.RetirementCalculator
 import com.shiftpay.timetracker.domain.RetirementComparisonResult
+import com.shiftpay.timetracker.domain.YearProjectionCalculator
+import com.shiftpay.timetracker.domain.YearProjectionSummary
 import com.shiftpay.timetracker.model.AppStateData
 import com.shiftpay.timetracker.model.BackupSettings
 import com.shiftpay.timetracker.model.Calculator401kSettings
@@ -59,6 +61,13 @@ data class ShiftPayUiState(
         PaySettings(),
         Calculator401kSettings()
     ),
+    val selectedProjectionYear: Int = LocalDate.now().year,
+    val yearProjection: YearProjectionSummary = YearProjectionCalculator.calculate(
+        entries = emptyList(),
+        paySettings = PaySettings(),
+        payrollSettings = PayrollPeriodSettings(),
+        calcSettings = Calculator401kSettings()
+    ),
     val isScanningCheck: Boolean = false,
     val isBackingUp: Boolean = false,
     val scannedPaystub: ParsedPaystubResult? = null,
@@ -72,6 +81,7 @@ class ShiftPayViewModel(
     private val reminderScheduler: ReminderScheduler
 ) : ViewModel() {
 
+    private var hasExplicitProjectionYear: Boolean = false
     private val _uiState = MutableStateFlow(ShiftPayUiState())
     val uiState: StateFlow<ShiftPayUiState> = _uiState.asStateFlow()
 
@@ -138,6 +148,7 @@ class ShiftPayViewModel(
         data: AppStateData,
         filter: PayPeriodFilter = _uiState.value.selectedFilter,
         payrollOffset: Int = _uiState.value.payrollOffset,
+        projectionYear: Int? = if (hasExplicitProjectionYear) _uiState.value.selectedProjectionYear else null,
         isLoading: Boolean = false,
         statusMessage: String? = _uiState.value.statusMessage
     ) {
@@ -155,6 +166,13 @@ class ShiftPayViewModel(
             groupByPayrollPeriods = filter != PayPeriodFilter.PAYROLL_PERIOD
         )
         val comparison = RetirementCalculator.compareScenarios(data.paySettings, data.calculatorSettings)
+        val projection = YearProjectionCalculator.calculate(
+            entries = data.entries,
+            paySettings = data.paySettings,
+            payrollSettings = data.payrollPeriodSettings,
+            calcSettings = data.calculatorSettings,
+            selectedYear = projectionYear
+        )
 
         val sortedAll = data.entries.sortedWith(
             compareByDescending<TimeEntry> { it.dateIso }
@@ -194,6 +212,8 @@ class ShiftPayViewModel(
                 calculatorSettings = data.calculatorSettings,
                 backupSettings = data.backupSettings,
                 retirementComparison = comparison,
+                selectedProjectionYear = projection.year,
+                yearProjection = projection,
                 statusMessage = statusMessage
             )
         }
@@ -236,6 +256,11 @@ class ShiftPayViewModel(
 
     fun selectFilter(filter: PayPeriodFilter) {
         applyDataState(currentAppData(), filter = filter)
+    }
+
+    fun selectProjectionYear(year: Int) {
+        hasExplicitProjectionYear = true
+        applyDataState(currentAppData(), projectionYear = year)
     }
 
     fun stepPayrollPeriod(delta: Int) {

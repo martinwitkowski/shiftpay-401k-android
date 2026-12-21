@@ -50,6 +50,7 @@ data class YearProjectionSummary(
     val ytdLocalTax: Double,
     val ytdFica: Double,
     val ytdNyStatutory: Double,
+    val ytdCustomTaxes: Double = 0.0,
     val ytdTraditional401k: Double,
     val ytdRoth401k: Double,
     val ytdTotal401k: Double,
@@ -62,6 +63,7 @@ data class YearProjectionSummary(
     val projectedAnnualLocalTax: Double,
     val projectedAnnualFica: Double,
     val projectedAnnualNyStatutory: Double,
+    val projectedAnnualCustomTaxes: Double = 0.0,
     val projectedAnnualTraditional401k: Double,
     val projectedAnnualRoth401k: Double,
     val projectedAnnual401k: Double,
@@ -173,6 +175,7 @@ object YearProjectionCalculator {
 
         val ytdFica = ytdSummary.socialSecurityAmount + ytdSummary.medicareAmount
         val ytdNyStatutory = ytdSummary.nyPflAmount + ytdSummary.nySdiAmount
+        val ytdCustomTaxes = ytdSummary.customTaxesAmount
         val ytdUnionAndOther = ytdSummary.unionDuesAmount +
             ytdSummary.preTaxCustomDeductionsAmount +
             ytdSummary.postTaxCustomDeductionsAmount
@@ -192,6 +195,7 @@ object YearProjectionCalculator {
         val projectedAnnualLocalTax = ytdSummary.localTaxAmount * projectionScale
         val projectedAnnualFica = ytdFica * projectionScale
         val projectedAnnualNyStatutory = ytdNyStatutory * projectionScale
+        val projectedAnnualCustomTaxes = ytdCustomTaxes * projectionScale
         val projectedAnnualTraditional401k = ytdSummary.traditional401kAmount * projectionScale
         val projectedAnnualRoth401k = ytdSummary.roth401kAmount * projectionScale
         val projectedAnnual401k = ytdSummary.total401kAmount * projectionScale
@@ -306,6 +310,7 @@ object YearProjectionCalculator {
             ytdLocalTax = ytdSummary.localTaxAmount,
             ytdFica = ytdFica,
             ytdNyStatutory = ytdNyStatutory,
+            ytdCustomTaxes = ytdCustomTaxes,
             ytdTraditional401k = ytdSummary.traditional401kAmount,
             ytdRoth401k = ytdSummary.roth401kAmount,
             ytdTotal401k = ytdSummary.total401kAmount,
@@ -318,6 +323,7 @@ object YearProjectionCalculator {
             projectedAnnualLocalTax = projectedAnnualLocalTax,
             projectedAnnualFica = projectedAnnualFica,
             projectedAnnualNyStatutory = projectedAnnualNyStatutory,
+            projectedAnnualCustomTaxes = projectedAnnualCustomTaxes,
             projectedAnnualTraditional401k = projectedAnnualTraditional401k,
             projectedAnnualRoth401k = projectedAnnualRoth401k,
             projectedAnnual401k = projectedAnnual401k,

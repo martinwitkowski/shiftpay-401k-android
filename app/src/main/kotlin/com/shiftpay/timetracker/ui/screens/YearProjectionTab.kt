@@ -1262,38 +1262,58 @@ private fun ProjectedTaxesAnd401kBreakdownCard(
     val darkTheme = isSystemInDarkTheme()
     val roseTint = if (darkTheme) DeductionRoseTintDark else DeductionRoseTintLight
     val taxRows = remember(projection, rose, indigo, cobalt, amber) {
-        listOf(
-            BreakdownBarRowData(
-                label = "Federal Income Tax",
-                amount = projection.projectedAnnualFederalTax,
-                subtext = "YTD ${Formatters.currency(projection.ytdFederalTax)}",
-                color = rose
-            ),
-            BreakdownBarRowData(
-                label = "NY State Tax",
-                amount = projection.projectedAnnualStateTax,
-                subtext = "YTD ${Formatters.currency(projection.ytdStateTax)}",
-                color = indigo
-            ),
-            BreakdownBarRowData(
-                label = "Local Tax (NYC / Yonkers)",
-                amount = projection.projectedAnnualLocalTax,
-                subtext = "YTD ${Formatters.currency(projection.ytdLocalTax)}",
-                color = cobalt
-            ),
-            BreakdownBarRowData(
-                label = "FICA (Social Security + Medicare)",
-                amount = projection.projectedAnnualFica,
-                subtext = "YTD ${Formatters.currency(projection.ytdFica)}",
-                color = amber
-            ),
-            BreakdownBarRowData(
-                label = "NY Statutory (PFL & SDI)",
-                amount = projection.projectedAnnualNyStatutory,
-                subtext = "YTD ${Formatters.currency(projection.ytdNyStatutory)}",
-                color = rose.copy(alpha = 0.72f)
+        buildList {
+            add(
+                BreakdownBarRowData(
+                    label = "Federal Income Tax",
+                    amount = projection.projectedAnnualFederalTax,
+                    subtext = "YTD ${Formatters.currency(projection.ytdFederalTax)}",
+                    color = rose
+                )
             )
-        )
+            add(
+                BreakdownBarRowData(
+                    label = "NY State Tax",
+                    amount = projection.projectedAnnualStateTax,
+                    subtext = "YTD ${Formatters.currency(projection.ytdStateTax)}",
+                    color = indigo
+                )
+            )
+            add(
+                BreakdownBarRowData(
+                    label = "Local Tax (NYC / Yonkers)",
+                    amount = projection.projectedAnnualLocalTax,
+                    subtext = "YTD ${Formatters.currency(projection.ytdLocalTax)}",
+                    color = cobalt
+                )
+            )
+            add(
+                BreakdownBarRowData(
+                    label = "FICA (Social Security + Medicare)",
+                    amount = projection.projectedAnnualFica,
+                    subtext = "YTD ${Formatters.currency(projection.ytdFica)}",
+                    color = amber
+                )
+            )
+            add(
+                BreakdownBarRowData(
+                    label = "NY Statutory (PFL & SDI)",
+                    amount = projection.projectedAnnualNyStatutory,
+                    subtext = "YTD ${Formatters.currency(projection.ytdNyStatutory)}",
+                    color = rose.copy(alpha = 0.72f)
+                )
+            )
+            if (projection.projectedAnnualCustomTaxes > 0.01) {
+                add(
+                    BreakdownBarRowData(
+                        label = "Additional Custom Taxes",
+                        amount = projection.projectedAnnualCustomTaxes,
+                        subtext = "YTD ${Formatters.currency(projection.ytdCustomTaxes)}",
+                        color = indigo.copy(alpha = 0.78f)
+                    )
+                )
+            }
+        }
     }
 
     val retirementAndOtherRows = remember(projection, violet, emerald, cobalt, amber) {

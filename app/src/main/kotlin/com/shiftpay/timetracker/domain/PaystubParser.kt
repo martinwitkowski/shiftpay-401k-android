@@ -12,6 +12,13 @@ data class DetectedOtherDeduction(
     val isPreTax: Boolean = false
 )
 
+data class DetectedCustomTax(
+    val name: String,
+    val amount: Double,
+    val percentOfGross: Double? = null,
+    val appliesToTaxableWages: Boolean = false
+)
+
 data class ParsedPaystubResult(
     val rawText: String,
     val grossPay: Double? = null,
@@ -29,6 +36,7 @@ data class ParsedPaystubResult(
     val unionDuesAmount: Double? = null,
     val traditional401kAmount: Double? = null,
     val roth401kAmount: Double? = null,
+    val customTaxes: List<DetectedCustomTax> = emptyList(),
     val otherDeductions: List<DetectedOtherDeduction> = emptyList(),
     val unaccountedDeductionAmount: Double? = null,
     val unaccountedDeductionPercent: Double? = null,
@@ -55,6 +63,7 @@ data class ParsedPaystubResult(
             unionDuesAmount != null ||
             traditional401kAmount != null ||
             roth401kAmount != null ||
+            customTaxes.isNotEmpty() ||
             otherDeductions.isNotEmpty() ||
             (unaccountedDeductionAmount != null && unaccountedDeductionAmount > 1.0)
 
@@ -73,6 +82,7 @@ data class ParsedPaystubResult(
                 unionDuesPercent = null,
                 traditional401kPercent = null,
                 roth401kPercent = null,
+                customTaxes = customTaxes.map { it.copy(percentOfGross = null) },
                 otherDeductions = otherDeductions.map { it.copy(percentOfGross = null) },
                 unaccountedDeductionAmount = null,
                 unaccountedDeductionPercent = null
@@ -82,6 +92,11 @@ data class ParsedPaystubResult(
         val tradAmt = traditional401kAmount ?: 0.0
         val preTaxOther = otherDeductions.filter { it.isPreTax }.sumOf { it.amount }
         val incomeTaxable = (newGrossPay - tradAmt - preTaxOther).coerceAtLeast(1.0)
+
+        val updatedCustomTaxes = customTaxes.map { tax ->
+            val denom = if (tax.appliesToTaxableWages) incomeTaxable else newGrossPay
+            tax.copy(percentOfGross = round2((tax.amount / denom) * 100.0))
+        }
 
         val updatedOthers = otherDeductions.map {
             it.copy(percentOfGross = round2((it.amount / newGrossPay) * 100.0))
@@ -98,7 +113,7 @@ data class ParsedPaystubResult(
             unionDuesAmount,
             traditional401kAmount,
             roth401kAmount
-        ).sum() + updatedOthers.sumOf { it.amount }
+        ).sum() + updatedCustomTaxes.sumOf { it.amount } + updatedOthers.sumOf { it.amount }
 
         val gap = if (netPay != null && netPay > 0.0 && newGrossPay > netPay) {
             val expectedTotalDeductions = newGrossPay - netPay
@@ -115,6 +130,7 @@ data class ParsedPaystubResult(
             stateTaxPercent = stateTaxAmount?.let { round2((it / incomeTaxable) * 100.0) },
             localTaxPercent = localTaxAmount?.let { round2((it / newGrossPay) * 100.0) },
             unionDuesPercent = unionDuesAmount?.let { round2((it / newGrossPay) * 100.0) },
+            customTaxes = updatedCustomTaxes,
             otherDeductions = updatedOthers,
             unaccountedDeductionAmount = gap,
             unaccountedDeductionPercent = gap?.let { round2((it / newGrossPay) * 100.0) }
@@ -126,8 +142,19 @@ data class ParsedPaystubResult(
 
 object PaystubParser {
 
+    private enum class Section {
+        UNKNOWN,
+        EARNINGS,
+        TAXES,
+        PRE_TAX_DEDUCTIONS,
+        POST_TAX_DEDUCTIONS,
+        DEDUCTIONS,
+        EMPLOYER_MEMO
+    }
+
     // Matches currency-like numbers such as $1,234.56, -245.10, (120.00), 42.50
     private val MONEY_REGEX = Regex("""(?<!\d)(?:\(?-?\$?\s*\d{1,3}(?:,\d{3})*\.\d{2}\)?|\(?-?\$\s*\d+(?:,\d{3})*(?:\.\d{2})?\)?)(?!\d)""")
+    private val NEGATIVE_MONEY_REGEX = Regex("""(?<!\d)(?:-\s*\$?\s*\d{1,3}(?:,\d{3})*\.\d{2}|\(\s*\$?\s*\d{1,3}(?:,\d{3})*\.\d{2}\s*\))""")
     private val RATE_KEYWORD_REGEX = Regex("""(?i)(?:rate|@/hr|/hr|\bhr\b)""")
 
     // Splits side-by-side two-column paystub rows right after a dollar value when a new text label begins.
@@ -135,6 +162,12 @@ object PaystubParser {
     // becomes ["Federal Tax 225.80 10,120.00", "Union Dues 46.20 2,066.40"].
     private val MULTI_COLUMN_SPLIT_REGEX = Regex(
         """(?<=\d\.\d{2}\)?)\s{2,}(?=[A-Za-z]{2,}|401\s*\(?k\)?)"""
+    )
+
+    private val COLUMN_ONLY_LABELS = setOf(
+        "current", "ytd", "year to date", "amount", "current ytd",
+        "description", "hours", "rate", "hours rate", "hours rate current ytd",
+        "type", "code", "deduction", "tax", "taxes", "deductions", "earnings"
     )
 
     fun parse(rawText: String): ParsedPaystubResult {
@@ -146,7 +179,9 @@ object PaystubParser {
 
         // Expand any multi-column lines into individual label+amount segments
         val lines = rawLines.flatMap { splitMultiColumnRow(it) }
+        val hasExplicitNyStateLine = lines.any { isExplicitNyStateTaxLine(it.lowercase()) }
 
+        var currentSection = Section.UNKNOWN
         var grossPay: Double? = null
         var netPay: Double? = null
         var regularRate: Double? = null
@@ -164,32 +199,85 @@ object PaystubParser {
         var traditional401k: Double? = null
         var roth401k: Double? = null
         var detectedNyLocalType: NyLocalTaxType? = null
+        val customTaxes = mutableListOf<DetectedCustomTax>()
         val otherDeductions = mutableListOf<DetectedOtherDeduction>()
         val matchedLines = mutableListOf<String>()
+
+        fun addOrMergeCustomTax(name: String, amount: Double, appliesToTaxableWages: Boolean = false) {
+            val norm = normalizeNameKey(name)
+            val existingIdx = customTaxes.indexOfFirst { normalizeNameKey(it.name) == norm }
+            if (existingIdx >= 0) {
+                val existing = customTaxes[existingIdx]
+                customTaxes[existingIdx] = existing.copy(amount = existing.amount + amount)
+            } else {
+                customTaxes.add(
+                    DetectedCustomTax(
+                        name = name,
+                        amount = amount,
+                        appliesToTaxableWages = appliesToTaxableWages
+                    )
+                )
+            }
+        }
+
+        fun addOrMergeOtherDeduction(name: String, amount: Double, isPreTax: Boolean) {
+            val norm = normalizeNameKey(name)
+            val existingIdx = otherDeductions.indexOfFirst { normalizeNameKey(it.name) == norm }
+            if (existingIdx >= 0) {
+                val existing = otherDeductions[existingIdx]
+                otherDeductions[existingIdx] = existing.copy(
+                    amount = existing.amount + amount,
+                    isPreTax = existing.isPreTax || isPreTax
+                )
+            } else {
+                otherDeductions.add(
+                    DetectedOtherDeduction(
+                        name = name,
+                        amount = amount,
+                        isPreTax = isPreTax
+                    )
+                )
+            }
+        }
 
         for (i in lines.indices) {
             val line = lines[i]
             val lower = line.lowercase()
             val nextLine = lines.getOrNull(i + 1)
 
-            // 1. Gross Pay
-            if (grossPay == null && isGrossPayLine(lower)) {
+            // 0. Section header detection (lines with no money values)
+            val headerSection = detectSectionHeader(line, lower)
+            if (headerSection != null) {
+                currentSection = headerSection
+                continue
+            }
+
+            // 1. Gross Pay (allowed even in summary sections, unless explicitly employer)
+            if (grossPay == null && !isEmployerLine(lower) && isGrossPayLine(lower)) {
                 val amount = extractCurrentAmount(line, nextLine)
                 if (amount != null && amount > 0.0) {
                     grossPay = amount
                     matchedLines.add("Gross Pay: ${formatLineMatch(line, amount)}")
+                    if (currentSection == Section.EARNINGS) {
+                        currentSection = Section.UNKNOWN
+                    }
                     continue
                 }
             }
 
-            // 2. Net Pay
-            if (netPay == null && isNetPayLine(lower)) {
+            // 2. Net Pay (allowed even in summary/direct-deposit sections)
+            if (netPay == null && !isEmployerLine(lower) && isNetPayLine(lower)) {
                 val amount = extractCurrentAmount(line, nextLine)
                 if (amount != null && amount > 0.0) {
                     netPay = amount
                     matchedLines.add("Net Pay: ${formatLineMatch(line, amount)}")
                     continue
                 }
+            }
+
+            // Skip all lines inside employer/memo/direct-deposit/accrual sections
+            if (currentSection == Section.EMPLOYER_MEMO) {
+                continue
             }
 
             // 3. Regular / Overtime Hourly Rates & Earnings
@@ -203,6 +291,7 @@ object PaystubParser {
                 if (regularPayAmount == null) {
                     regularPayAmount = extractEarningsTotal(line, nextLine)
                 }
+                continue
             }
             if (isOvertimeRateLine(lower)) {
                 if (overtimeRate == null) {
@@ -214,6 +303,12 @@ object PaystubParser {
                 if (overtimePayAmount == null) {
                     overtimePayAmount = extractEarningsTotal(line, nextLine)
                 }
+                continue
+            }
+
+            // Skip lines explicitly marked as employer contributions/matches/totals/banking
+            if (isEmployerLine(lower)) {
+                continue
             }
 
             // 4. Roth 401(k) (before Traditional 401k)
@@ -237,7 +332,7 @@ object PaystubParser {
             }
 
             // 6. Union Dues / Working Dues / Assessment (sum multiple union lines if present)
-            if (isUnionDuesLine(lower)) {
+            if (currentSection != Section.EARNINGS && isUnionDuesLine(lower)) {
                 val amount = extractCurrentAmount(line, nextLine)
                 if (amount != null && amount > 0.0) {
                     unionDues = (unionDues ?: 0.0) + amount
@@ -313,7 +408,7 @@ object PaystubParser {
             }
 
             // 13. NY State / State Income Tax
-            if (stateTax == null && isStateTaxLine(lower)) {
+            if (stateTax == null && isStateTaxLine(lower, preferExplicitNy = hasExplicitNyStateLine)) {
                 val amount = extractCurrentAmount(line, nextLine)
                 if (amount != null && amount > 0.0) {
                     stateTax = amount
@@ -322,24 +417,51 @@ object PaystubParser {
                 }
             }
 
-            // 14. Other common paycheck deductions (HRA, Medical, Dental, Vision, HSA, Annuity, Vacation Fund, etc.)
-            detectOtherNamedDeduction(lower)?.let { (label, isPreTax) ->
-                val amount = extractCurrentAmount(line, nextLine)
-                if (amount != null && amount > 0.0) {
-                    val existingIdx = otherDeductions.indexOfFirst { it.name == label }
-                    if (existingIdx >= 0) {
-                        val existing = otherDeductions[existingIdx]
-                        otherDeductions[existingIdx] = existing.copy(amount = existing.amount + amount)
-                    } else {
-                        otherDeductions.add(
-                            DetectedOtherDeduction(
-                                name = label,
-                                amount = amount,
-                                isPreTax = isPreTax
-                            )
-                        )
+            // 14. Other common named deductions (HRA, Medical, Dental, Vision, HSA, Annuity, Vacation Fund, etc.)
+            if (currentSection != Section.EARNINGS &&
+                currentSection != Section.TAXES &&
+                !isCustomTaxIndicator(lower) &&
+                !isSkippableDynamicLine(lower)
+            ) {
+                val named = detectOtherNamedDeduction(line, lower, currentSection)
+                if (named != null) {
+                    val (label, isPreTax) = named
+                    val amount = extractCurrentAmount(line, nextLine)
+                    if (amount != null && amount > 0.0 && amount < (grossPay ?: 100000.0)) {
+                        addOrMergeOtherDeduction(label, amount, isPreTax)
+                        matchedLines.add("$label: ${formatLineMatch(line, amount)}")
+                        continue
                     }
-                    matchedLines.add("$label: ${formatLineMatch(line, amount)}")
+                }
+            }
+
+            // 15. Dynamic Catch-All for any unrecognized custom tax or custom deduction line
+            if (currentSection != Section.EARNINGS && !isSkippableDynamicLine(lower)) {
+                val amount = extractCurrentAmount(line, nextLine)
+                val maxBound = grossPay ?: 100000.0
+                if (amount != null && amount >= 0.01 && amount < maxBound) {
+                    val cleanLabel = cleanDynamicLabel(line)
+                    if (cleanLabel != null) {
+                        val cleanLower = cleanLabel.lowercase()
+                        val isTaxLine = currentSection == Section.TAXES || isCustomTaxIndicator(cleanLower)
+                        val isDeductionLine = currentSection == Section.PRE_TAX_DEDUCTIONS ||
+                            currentSection == Section.POST_TAX_DEDUCTIONS ||
+                            currentSection == Section.DEDUCTIONS ||
+                            hasNegativeOrParenAmount(line)
+
+                        when {
+                            isTaxLine -> {
+                                addOrMergeCustomTax(cleanLabel, amount)
+                                matchedLines.add("Custom Tax ($cleanLabel): ${formatLineMatch(line, amount)}")
+                            }
+                            isDeductionLine -> {
+                                val preTax = currentSection == Section.PRE_TAX_DEDUCTIONS ||
+                                    (currentSection != Section.POST_TAX_DEDUCTIONS && looksPreTax(cleanLower))
+                                addOrMergeOtherDeduction(cleanLabel, amount, preTax)
+                                matchedLines.add("$cleanLabel: ${formatLineMatch(line, amount)}")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -353,7 +475,7 @@ object PaystubParser {
             val deductionsSum = listOfNotNull(
                 federalTax, stateTax, localTax, socialSecurity, medicare,
                 nyPfl, nySdi, unionDues, traditional401k, roth401k
-            ).sum() + otherDeductions.sumOf { it.amount }
+            ).sum() + customTaxes.sumOf { it.amount } + otherDeductions.sumOf { it.amount }
 
             when {
                 earningsSum > 0.0 && earningsSum > deductionsSum -> {
@@ -367,6 +489,19 @@ object PaystubParser {
             }
         }
 
+        // Guard against any dynamic item parsed before Gross Pay appeared that is >= Gross Pay
+        val finalGross = grossPay
+        val filteredCustomTaxes = if (finalGross != null && finalGross > 0.0) {
+            customTaxes.filter { it.amount < finalGross }
+        } else {
+            customTaxes.toList()
+        }
+        val filteredOtherDeductions = if (finalGross != null && finalGross > 0.0) {
+            otherDeductions.filter { it.amount < finalGross }
+        } else {
+            otherDeductions.toList()
+        }
+
         val detected401kType = when {
             traditional401k != null && roth401k != null -> Contribution401kType.SPLIT
             roth401k != null -> Contribution401kType.ROTH
@@ -376,7 +511,7 @@ object PaystubParser {
 
         val base = ParsedPaystubResult(
             rawText = rawText,
-            grossPay = grossPay,
+            grossPay = finalGross,
             grossPayWasInferred = grossInferred,
             netPay = netPay,
             regularHourlyRate = regularRate,
@@ -391,7 +526,8 @@ object PaystubParser {
             unionDuesAmount = unionDues,
             traditional401kAmount = traditional401k,
             roth401kAmount = roth401k,
-            otherDeductions = otherDeductions,
+            customTaxes = filteredCustomTaxes,
+            otherDeductions = filteredOtherDeductions,
             detected401kType = detected401kType,
             detectedNyLocalType = detectedNyLocalType,
             detectedFica = socialSecurity != null || medicare != null,
@@ -399,7 +535,7 @@ object PaystubParser {
             matchedLines = matchedLines
         )
 
-        return base.withGrossPay(grossPay, inferred = grossInferred)
+        return base.withGrossPay(finalGross, inferred = grossInferred)
     }
 
     private fun splitMultiColumnRow(line: String): List<String> {
@@ -407,6 +543,193 @@ object PaystubParser {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
         return if (parts.size > 1) parts else listOf(line)
+    }
+
+    private fun detectSectionHeader(line: String, lower: String): Section? {
+        // Section headers never contain dollar/money values
+        if (extractMoneyValues(line).isNotEmpty()) return null
+        if (lower.contains("pay period") || lower.contains("paystub") || lower.contains("pay stub")) return null
+
+        // Employer / Memo / Direct Deposit / Summary / Accruals headers
+        if (lower.contains("employer") ||
+            lower.contains("er contrib") ||
+            lower.contains("er paid") ||
+            lower.contains("er benefit") ||
+            lower.contains("er tax") ||
+            lower.contains("company paid") ||
+            lower.contains("company contrib") ||
+            lower.contains("direct deposit") ||
+            lower.contains("net pay distribution") ||
+            lower.contains("pay distribution") ||
+            lower.contains("bank distribution") ||
+            lower.contains("deposit distribution") ||
+            Regex("""\b(memo|informational|accruals?|pto|time off|leave balance|vacation balance|sick balance)\b""").containsMatchIn(lower)
+        ) {
+            return Section.EMPLOYER_MEMO
+        }
+
+        // Pre-tax deductions header
+        if ((lower.contains("pre-tax") || lower.contains("pretax") || lower.contains("before-tax") || lower.contains("before tax")) &&
+            (lower.contains("deduct") || lower.contains("benefit") || line.length <= 42)
+        ) {
+            return Section.PRE_TAX_DEDUCTIONS
+        }
+
+        // Post-tax deductions header
+        if ((lower.contains("post-tax") || lower.contains("posttax") || lower.contains("after-tax") || lower.contains("after tax")) &&
+            (lower.contains("deduct") || lower.contains("benefit") || line.length <= 42)
+        ) {
+            return Section.POST_TAX_DEDUCTIONS
+        }
+
+        // Taxes header
+        if (!lower.contains("taxable") &&
+            !lower.contains("earnings") &&
+            Regex("""\b(employee taxes|statutory taxes|statutory deductions?|statutory|taxes|tax withholdings?|withholdings?)\b""").containsMatchIn(lower)
+        ) {
+            return Section.TAXES
+        }
+
+        // Deductions header
+        if (Regex("""\b(other deductions?|voluntary deductions?|union deductions?|employee deductions?|benefits?\s*(?:&|and)\s*deductions?|deductions?)\b""").containsMatchIn(lower)) {
+            return Section.DEDUCTIONS
+        }
+
+        // Earnings header
+        if (Regex("""\b(hours\s*(?:&|and)\s*earnings?|earnings?)\b""").containsMatchIn(lower)) {
+            return Section.EARNINGS
+        }
+
+        // Standalone summary header -> treat as memo (Gross Pay & Net Pay still run before memo skip!)
+        if (Regex("""^(?:pay\s+|check\s+|ytd\s+)?summary(?:\s+current)?(?:\s+ytd)?$""").containsMatchIn(lower.replace(Regex("""\s+"""), " ").trim())) {
+            return Section.EMPLOYER_MEMO
+        }
+
+        return null
+    }
+
+    private fun isEmployerLine(lower: String): Boolean {
+        return lower.contains("employer") ||
+            lower.contains("company paid") ||
+            lower.contains("company contrib") ||
+            lower.contains("company match") ||
+            lower.contains("match") ||
+            lower.contains("er contrib") ||
+            lower.contains("er paid") ||
+            lower.contains("er benefit") ||
+            lower.contains("er tax") ||
+            lower.contains("er fica") ||
+            lower.contains("er med") ||
+            lower.contains("er ss") ||
+            lower.contains("er 401") ||
+            Regex("""(?:^|\s)er\s+""").containsMatchIn(lower)
+    }
+
+    private fun isSkippableDynamicLine(lower: String): Boolean {
+        if (isEmployerLine(lower)) return true
+        return lower.contains("total ") ||
+            lower.endsWith(" total") ||
+            lower == "total" ||
+            lower.contains("subtotal") ||
+            lower.contains("sub-total") ||
+            lower.contains("sub total") ||
+            lower.contains("taxable wages") ||
+            lower.contains("taxable gross") ||
+            lower.contains("ytd only") ||
+            lower.contains("pay date") ||
+            lower.contains("check date") ||
+            lower.contains("pay period") ||
+            lower.contains("check #") ||
+            lower.contains("check no") ||
+            lower.contains("check number") ||
+            lower.contains("routing") ||
+            lower.contains("account") ||
+            lower.contains("acct") ||
+            lower.contains("checking") ||
+            lower.contains("savings") ||
+            lower.contains("direct deposit") ||
+            lower.contains("net pay") ||
+            lower.contains("net check") ||
+            lower.contains("take home") ||
+            lower.contains("check amount") ||
+            lower.contains("gross pay") ||
+            lower.contains("gross wages") ||
+            lower.contains("gross earnings") ||
+            lower.contains("reimbursement") ||
+            lower.contains("mileage") ||
+            lower.contains("per diem") ||
+            lower.contains("bonus") ||
+            lower.contains("commission") ||
+            lower.contains("pto balance") ||
+            lower.contains("sick balance") ||
+            lower.contains("vacation balance") ||
+            lower.contains("hours worked")
+    }
+
+    private fun isCustomTaxIndicator(lower: String): Boolean {
+        val stripped = lower
+            .replace("pre-tax", " ")
+            .replace("pretax", " ")
+            .replace("post-tax", " ")
+            .replace("posttax", " ")
+            .replace("after-tax", " ")
+            .replace("after tax", " ")
+            .replace("before-tax", " ")
+            .replace("before tax", " ")
+
+        return Regex("""\btax(?:es)?\b""").containsMatchIn(stripped) ||
+            stripped.contains("withhold") ||
+            stripped.contains("w/h") ||
+            Regex("""\b(sui|suta|fli|mctmt|eit|lst|cit)\b""").containsMatchIn(stripped) ||
+            stripped.contains("addl med") ||
+            stripped.contains("additional med") ||
+            stripped.contains("transit tax") ||
+            stripped.contains("wage tax") ||
+            stripped.contains("school") ||
+            stripped.contains("county") ||
+            stripped.contains("municipal") ||
+            stripped.contains("state ")
+    }
+
+    private fun looksPreTax(lower: String): Boolean {
+        return lower.contains("pre-tax") ||
+            lower.contains("pretax") ||
+            lower.contains("before-tax") ||
+            lower.contains("before tax") ||
+            Regex("""\b(hra|hsa|fsa|125|sec\s*125)\b""").containsMatchIn(lower) ||
+            lower.contains("medical") ||
+            lower.contains("health") ||
+            lower.contains("dental") ||
+            lower.contains("vision") ||
+            lower.contains("commuter") ||
+            lower.contains("parking")
+    }
+
+    private fun hasNegativeOrParenAmount(line: String): Boolean {
+        return NEGATIVE_MONEY_REGEX.containsMatchIn(line)
+    }
+
+    private fun cleanDynamicLabel(line: String): String? {
+        val firstMoney = MONEY_REGEX.find(line)
+        val rawPrefix = if (firstMoney != null) {
+            line.substring(0, firstMoney.range.first)
+        } else {
+            line
+        }
+        val cleaned = rawPrefix
+            .replace(Regex("""^[\s*\-•:|/]+"""), "")
+            .replace(Regex("""[\s*\-•:|/]+$"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
+        if (cleaned.length !in 2..48) return null
+        if (cleaned.count { it.isLetter() } < 2) return null
+        if (cleaned.lowercase() in COLUMN_ONLY_LABELS) return null
+        return cleaned
+    }
+
+    private fun normalizeNameKey(name: String): String {
+        return name.lowercase().replace(Regex("""[^a-z0-9]+"""), " ").trim()
     }
 
     private fun isGrossPayLine(lower: String): Boolean {
@@ -423,6 +746,7 @@ object PaystubParser {
     }
 
     private fun isNetPayLine(lower: String): Boolean {
+        if (lower.contains("distribution")) return false
         return lower.contains("net pay") ||
             lower.contains("net check") ||
             lower.contains("take home") ||
@@ -442,14 +766,14 @@ object PaystubParser {
     }
 
     private fun isRoth401kLine(lower: String): Boolean {
-        if (lower.contains("match") || lower.contains("employer") || lower.contains("er ")) return false
+        if (lower.contains("match") || lower.contains("employer") || lower.contains("er ") || lower.contains("loan")) return false
         return (lower.contains("roth") && (lower.contains("401") || lower.contains("deferral") || lower.contains("retire"))) ||
             lower.contains("roth 401k") ||
             lower.contains("roth 401(k)")
     }
 
     private fun isTraditional401kLine(lower: String): Boolean {
-        if (lower.contains("roth") || lower.contains("match") || lower.contains("employer") || lower.contains("er ")) {
+        if (lower.contains("roth") || lower.contains("match") || lower.contains("employer") || lower.contains("er ") || lower.contains("loan")) {
             return false
         }
         return lower.contains("401k") ||
@@ -462,7 +786,7 @@ object PaystubParser {
 
     private fun isUnionDuesLine(lower: String): Boolean {
         if (lower.contains("employer") || lower.contains("er ")) return false
-        return lower.contains("union dues") ||
+        if (lower.contains("union dues") ||
             lower.contains("working dues") ||
             lower.contains("work dues") ||
             lower.contains("wrk dues") ||
@@ -472,8 +796,17 @@ object PaystubParser {
             lower.contains("dues checkoff") ||
             lower.contains("checkoff") ||
             lower.contains("union pac") ||
-            lower.contains("ibew") ||
-            Regex("""\b(union|dues|assess|assessment|cope)\b""").containsMatchIn(lower)
+            Regex("""\b(dues|assess|assessment|cope)\b""").containsMatchIn(lower)
+        ) {
+            return true
+        }
+        // Don't swallow specific union benefit plans (e.g. "Union Optical Plan", "Union Medical", "Union Annuity")
+        if (Regex("""\b(optical|vision|dental|medical|health|welfare|benefit|annuity|pension|vacation|holiday|apprentice|training|education|loan|life|disability|plan|insurance|ins)\b""")
+                .containsMatchIn(lower)
+        ) {
+            return false
+        }
+        return lower.contains("ibew") || Regex("""\bunion\b""").containsMatchIn(lower)
     }
 
     private fun isSocialSecurityLine(lower: String): Boolean {
@@ -487,7 +820,9 @@ object PaystubParser {
     }
 
     private fun isMedicareLine(lower: String): Boolean {
-        if (lower.contains("employer") || lower.contains("er ") || lower.contains("taxable") || lower.contains("wages")) return false
+        if (lower.contains("employer") || lower.contains("er ") || lower.contains("taxable") || lower.contains("wages") ||
+            lower.contains("addl") || lower.contains("additional")
+        ) return false
         return lower.contains("medicare") ||
             lower.contains("fica med") ||
             lower.contains("fica-med") ||
@@ -531,7 +866,9 @@ object PaystubParser {
     }
 
     private fun isLocalTaxLine(lower: String): Boolean {
-        if (lower.contains("taxable") || lower.contains("wages") || lower.contains("union") || lower.contains("dues")) return false
+        if (lower.contains("taxable") || lower.contains("wages") || lower.contains("union") ||
+            lower.contains("dues") || lower.contains("transit") || lower.contains("mctmt")
+        ) return false
         return lower.contains("nyc") ||
             lower.contains("new york city") ||
             lower.contains("ny city") ||
@@ -548,11 +885,12 @@ object PaystubParser {
             Regex("""\b(lit|lwt)\b""").containsMatchIn(lower)
     }
 
-    private fun isStateTaxLine(lower: String): Boolean {
+    private fun isExplicitNyStateTaxLine(lower: String): Boolean {
         if (lower.contains("taxable") || lower.contains("wages") || lower.contains("disability") ||
             lower.contains("sdi") || lower.contains("dbl") || lower.contains("pfl") ||
             lower.contains("unemployment") || lower.contains("sui") || lower.contains("suta") ||
-            lower.contains("new york city") || lower.contains("ny city") || lower.contains("nyc")
+            lower.contains("new york city") || lower.contains("ny city") || lower.contains("nyc") ||
+            lower.contains("transit") || lower.contains("mctmt")
         ) {
             return false
         }
@@ -567,43 +905,68 @@ object PaystubParser {
             lower.contains("ny tax") ||
             lower.contains("ny st") ||
             lower.contains("ny withholding") ||
-            lower.contains("state income") ||
+            Regex("""\b(nys|nys wh|ny sit)\b""").containsMatchIn(lower)
+    }
+
+    private fun isStateTaxLine(lower: String, preferExplicitNy: Boolean = false): Boolean {
+        if (isExplicitNyStateTaxLine(lower)) return true
+        if (preferExplicitNy) return false
+        if (lower.contains("taxable") || lower.contains("wages") || lower.contains("disability") ||
+            lower.contains("sdi") || lower.contains("dbl") || lower.contains("pfl") ||
+            lower.contains("unemployment") || lower.contains("sui") || lower.contains("suta") ||
+            lower.contains("new york city") || lower.contains("ny city") || lower.contains("nyc") ||
+            lower.contains("transit") || lower.contains("mctmt")
+        ) {
+            return false
+        }
+        return lower.contains("state income") ||
             lower.contains("state tax") ||
             lower.contains("state withholding") ||
             lower.contains("state w/h") ||
-            Regex("""\b(sit|swt|nys|nys wh|ny sit)\b""").containsMatchIn(lower)
+            Regex("""\b(sit|swt)\b""").containsMatchIn(lower)
     }
 
     /** Returns (displayLabel, isPreTax) for common non-tax paycheck deductions including HRA. */
-    private fun detectOtherNamedDeduction(lower: String): Pair<String, Boolean>? {
+    private fun detectOtherNamedDeduction(
+        rawLine: String,
+        lower: String,
+        section: Section
+    ): Pair<String, Boolean>? {
         if (lower.contains("employer") || lower.contains("er ") || lower.contains("match")) return null
+        val forcePreTax = section == Section.PRE_TAX_DEDUCTIONS
+        val forcePostTax = section == Section.POST_TAX_DEDUCTIONS
+        fun resolvePreTax(defaultPreTax: Boolean): Boolean = when {
+            forcePreTax -> true
+            forcePostTax -> false
+            else -> defaultPreTax
+        }
         return when {
             Regex("""\bhra\b""").containsMatchIn(lower) || lower.contains("health reimb") ->
-                "HRA Deduction" to true
+                "HRA Deduction" to resolvePreTax(true)
             lower.contains("medical") || lower.contains("health ins") || lower.contains("health plan") || lower.contains("med ins") ->
-                "Health / Medical" to true
+                "Health / Medical" to resolvePreTax(true)
             lower.contains("dental") ->
-                "Dental Insurance" to true
+                "Dental Insurance" to resolvePreTax(true)
             lower.contains("vision") ->
-                "Vision Insurance" to true
+                "Vision Insurance" to resolvePreTax(true)
             Regex("""\bhsa\b""").containsMatchIn(lower) ->
-                "HSA Contribution" to true
+                "HSA Contribution" to resolvePreTax(true)
             Regex("""\bfsa\b""").containsMatchIn(lower) ->
-                "FSA Contribution" to true
+                "FSA Contribution" to resolvePreTax(true)
             lower.contains("commuter") || lower.contains("transit") || lower.contains("parking") ->
-                "Transit / Commuter" to true
+                "Transit / Commuter" to resolvePreTax(true)
             lower.contains("vacation") || lower.contains("vac fund") || lower.contains("holiday fund") ->
-                "Vacation Fund" to false
+                "Vacation Fund" to resolvePreTax(false)
             lower.contains("annuity") ->
-                "Annuity Fund" to false
+                "Annuity Fund" to resolvePreTax(false)
             lower.contains("pension") ->
-                "Pension Fund" to false
+                "Pension Fund" to resolvePreTax(false)
             lower.contains("benefit fund") || lower.contains("welfare") || lower.contains("h&w") ->
-                "Benefit / Welfare" to false
+                (cleanDynamicLabel(rawLine) ?: "Benefit / Welfare") to resolvePreTax(false)
             lower.contains("life ins") || lower.contains("add ins") ->
-                "Life Insurance" to false
+                "Life Insurance" to resolvePreTax(false)
             lower.contains("long term dis") || lower.contains("short term dis") || Regex("""\b(ltd|std)\b""").containsMatchIn(lower) ->
-                "Disability Insurance" to false
+                "Disability Insurance" to resolvePreTax(false)
             else -> null
         }
     }

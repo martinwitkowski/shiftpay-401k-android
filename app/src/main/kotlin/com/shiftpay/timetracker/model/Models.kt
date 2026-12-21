@@ -66,6 +66,16 @@ data class CustomDeduction(
 )
 
 @Serializable
+data class CustomTax(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val value: Double,
+    val mode: DeductionMode = DeductionMode.PERCENTAGE,
+    /** When true, percentage applies to income-taxable wages (gross - trad 401k - pre-tax deductions); when false, applies to gross pay. */
+    val appliesToTaxableWages: Boolean = false
+)
+
+@Serializable
 data class TimeEntry(
     val id: String = UUID.randomUUID().toString(),
     val dateIso: String,
@@ -148,6 +158,9 @@ data class PaySettings(
     val stateTaxMode: DeductionMode = DeductionMode.PERCENTAGE,
     val localTaxValue: Double = 2.5,
     val localTaxMode: DeductionMode = DeductionMode.PERCENTAGE,
+
+    // Additional paycheck taxes (NY SUI, NJ State Tax, Transit/MCTMT, Additional Medicare, etc.)
+    val customTaxes: List<CustomTax> = emptyList(),
 
     // Union dues (auto-filled by paycheck scanner or edited manually)
     val unionDuesValue: Double = 0.0,

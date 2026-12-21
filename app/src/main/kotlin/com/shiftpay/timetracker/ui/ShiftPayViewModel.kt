@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.shiftpay.timetracker.data.BackupService
 import com.shiftpay.timetracker.data.ShiftPayStorage
 import com.shiftpay.timetracker.domain.CsvBackupCodec
+import com.shiftpay.timetracker.domain.DetectedCustomTax
+import com.shiftpay.timetracker.domain.DetectedOtherDeduction
 import com.shiftpay.timetracker.domain.ParsedPaystubResult
 import com.shiftpay.timetracker.domain.PayCalculator
 import com.shiftpay.timetracker.domain.PayrollPeriodCalculator
@@ -23,6 +25,7 @@ import com.shiftpay.timetracker.model.BackupSettings
 import com.shiftpay.timetracker.model.Calculator401kSettings
 import com.shiftpay.timetracker.model.Contribution401kType
 import com.shiftpay.timetracker.model.CustomDeduction
+import com.shiftpay.timetracker.model.CustomTax
 import com.shiftpay.timetracker.model.DeductionMode
 import com.shiftpay.timetracker.model.MAX_SHIFT_DESCRIPTION_LENGTH
 import com.shiftpay.timetracker.model.MAX_SHIFT_LOCATION_LENGTH
@@ -613,6 +616,33 @@ class ShiftPayViewModel(
         _uiState.update { it.copy(scannedPaystub = null, scanError = null) }
     }
 
+    fun upsertCustomTax(tax: CustomTax) {
+        val current = _uiState.value.paySettings.customTaxes
+        val exists = current.any { it.id == tax.id }
+        val updatedList = if (exists) {
+            current.map { if (it.id == tax.id) tax else it }
+        } else {
+            current + tax
+        }
+        val updated = _uiState.value.paySettings.copy(customTaxes = updatedList)
+        persist(
+            paySettings = updated,
+            triggerAutoBackup = true,
+            statusMessage = if (exists) "Updated tax: ${tax.name}" else "Added tax: ${tax.name}"
+        )
+    }
+
+    fun removeCustomTax(id: String) {
+        val updated = _uiState.value.paySettings.copy(
+            customTaxes = _uiState.value.paySettings.customTaxes.filterNot { it.id == id }
+        )
+        persist(
+            paySettings = updated,
+            triggerAutoBackup = true,
+            statusMessage = "Removed custom tax"
+        )
+    }
+
     fun upsertCustomDeduction(deduction: CustomDeduction) {
         val current = _uiState.value.paySettings.customDeductions
         val exists = current.any { it.id == deduction.id }
@@ -645,9 +675,16 @@ class ShiftPayViewModel(
         applyHourlyRates: Boolean,
         useProgressiveBrackets: Boolean,
         usePercentages: Boolean,
-        includeUnaccountedGap: Boolean
+        includeUnaccountedGap: Boolean,
+        reviewedCustomTaxes: List<DetectedCustomTax> = result.customTaxes,
+        reviewedCustomDeductions: List<DetectedOtherDeduction> = result.otherDeductions
     ) {
         var updated = _uiState.value.paySettings
+        val gross = result.grossPay?.takeIf { it > 0.0 }
+        val preTaxReviewed = reviewedCustomDeductions.filter { it.isPreTax }.sumOf { it.amount }
+        val incomeTaxable = gross?.let { (it - (result.traditional401kAmount ?: 0.0) - preTaxReviewed).coerceAtLeast(1.0) }
+
+        fun round2(value: Double): Double = kotlin.math.round(value * 100.0) / 100.0
 
         if (applyHourlyRates) {
             result.regularHourlyRate?.let { reg ->
@@ -750,42 +787,88 @@ class ShiftPayViewModel(
             }
         }
 
-        // Auto-populate detected Other Deductions (HRA, Health/Medical, Dental, Annuity, Vacation Fund, etc.)
+        // Auto-populate reviewed Custom Taxes (NJ State Tax, NY SUI, NYC Transit Tax, etc.)
+        val scannedCustomTaxes = reviewedCustomTaxes
+            .filter { it.name.isNotBlank() && it.amount >= 0.0 }
+            .map { tax ->
+                val base = if (tax.appliesToTaxableWages) incomeTaxable else gross
+                val computedPct = base?.let { round2((tax.amount / it) * 100.0) }
+                val usePct = usePercentages && computedPct != null
+                CustomTax(
+                    name = tax.name.trim(),
+                    value = if (usePct) computedPct else tax.amount,
+                    mode = if (usePct) DeductionMode.PERCENTAGE else DeductionMode.FIXED_AMOUNT,
+                    appliesToTaxableWages = tax.appliesToTaxableWages
+                )
+            }
+        if (scannedCustomTaxes.isNotEmpty() || result.customTaxes.isNotEmpty()) {
+            updated = updated.copy(customTaxes = scannedCustomTaxes)
+        }
+
+        // Auto-populate reviewed Custom Deductions (HRA, JIB Welfare, Apprentice Fund, 401k Loan, Aflac, PAC, etc.)
         val scannedCustoms = mutableListOf<CustomDeduction>()
-        for (other in result.otherDeductions) {
-            val pct = other.percentOfGross
-            val usePct = usePercentages && pct != null
+        for (other in reviewedCustomDeductions.filter { it.name.isNotBlank() && it.amount >= 0.0 }) {
+            val computedPct = gross?.let { round2((other.amount / it) * 100.0) }
+            val usePct = usePercentages && computedPct != null
             scannedCustoms.add(
                 CustomDeduction(
-                    name = other.name,
-                    value = if (usePct) pct else other.amount,
+                    name = other.name.trim(),
+                    value = if (usePct) computedPct else other.amount,
                     mode = if (usePct) DeductionMode.PERCENTAGE else DeductionMode.FIXED_AMOUNT,
                     isPreTax = other.isPreTax
                 )
             )
         }
-        val gapAmount = result.unaccountedDeductionAmount
-        if (includeUnaccountedGap && gapAmount != null && gapAmount > 1.50) {
-            val gapPct = result.unaccountedDeductionPercent
+
+        // Recompute live net-pay gap after user's review edits
+        val liveTotalDetected = listOfNotNull(
+            result.federalTaxAmount,
+            result.stateTaxAmount,
+            result.localTaxAmount,
+            result.socialSecurityAmount,
+            result.medicareAmount,
+            result.nyPflAmount,
+            result.nySdiAmount,
+            result.unionDuesAmount,
+            result.traditional401kAmount,
+            result.roth401kAmount
+        ).sum() + reviewedCustomTaxes.sumOf { it.amount } + reviewedCustomDeductions.sumOf { it.amount }
+
+        val liveGapAmount = if (gross != null && result.netPay != null && result.netPay > 0.0 && gross > result.netPay) {
+            val diff = (gross - result.netPay) - liveTotalDetected
+            if (diff > 1.50) round2(diff) else null
+        } else null
+
+        if (includeUnaccountedGap && liveGapAmount != null && liveGapAmount > 1.50) {
+            val gapPct = gross?.let { round2((liveGapAmount / it) * 100.0) }
             val usePct = usePercentages && gapPct != null
             scannedCustoms.add(
                 CustomDeduction(
                     name = "Other Paycheck Deductions",
-                    value = if (usePct) gapPct else gapAmount,
+                    value = if (usePct) gapPct else liveGapAmount,
                     mode = if (usePct) DeductionMode.PERCENTAGE else DeductionMode.FIXED_AMOUNT,
                     isPreTax = false
                 )
             )
         }
-        if (scannedCustoms.isNotEmpty()) {
+        if (scannedCustoms.isNotEmpty() || result.otherDeductions.isNotEmpty()) {
             updated = updated.copy(customDeductions = scannedCustoms)
         }
 
         _uiState.update { it.copy(scannedPaystub = null, scanError = null) }
+        val customSummary = buildList {
+            if (scannedCustomTaxes.isNotEmpty()) add("${scannedCustomTaxes.size} custom tax${if (scannedCustomTaxes.size == 1) "" else "es"}")
+            if (scannedCustoms.isNotEmpty()) add("${scannedCustoms.size} deduction${if (scannedCustoms.size == 1) "" else "s"}")
+        }.joinToString(" & ")
+        val statusMsg = if (customSummary.isNotEmpty()) {
+            "Applied paystub settings ($customSummary)!"
+        } else {
+            "Auto-filled all taxes, union dues & deductions from scanned check!"
+        }
         persist(
             paySettings = updated,
             triggerAutoBackup = true,
-            statusMessage = "Auto-filled all taxes, union dues & deductions from scanned check!"
+            statusMessage = statusMsg
         )
     }
 

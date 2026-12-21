@@ -98,10 +98,13 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.shiftpay.timetracker.data.AndroidBackupManager
+import com.shiftpay.timetracker.domain.DetectedCustomTax
+import com.shiftpay.timetracker.domain.DetectedOtherDeduction
 import com.shiftpay.timetracker.domain.ParsedPaystubResult
 import com.shiftpay.timetracker.domain.PaystubParser
 import com.shiftpay.timetracker.model.Contribution401kType
 import com.shiftpay.timetracker.model.CustomDeduction
+import com.shiftpay.timetracker.model.CustomTax
 import com.shiftpay.timetracker.model.DeductionMode
 import com.shiftpay.timetracker.model.FilingStatus
 import com.shiftpay.timetracker.model.NyLocalTaxType
@@ -139,12 +142,16 @@ import com.shiftpay.timetracker.ui.theme.VioletTintDark
 import com.shiftpay.timetracker.ui.theme.VioletTintLight
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.round
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DeductionsTab(
     uiState: ShiftPayUiState,
     onUpdatePaySettings: ((PaySettings) -> PaySettings) -> Unit,
+    onUpsertCustomTax: (CustomTax) -> Unit,
+    onRemoveCustomTax: (String) -> Unit,
     onUpsertCustomDeduction: (CustomDeduction) -> Unit,
     onRemoveCustomDeduction: (String) -> Unit,
     onUpdatePayrollSettings: ((PayrollPeriodSettings) -> PayrollPeriodSettings) -> Unit,
@@ -157,7 +164,15 @@ fun DeductionsTab(
     onScanFailed: (String) -> Unit,
     onUpdateScannedGross: (Double?) -> Unit,
     onDismissScanResult: () -> Unit,
-    onApplyScanResult: (ParsedPaystubResult, Boolean, Boolean, Boolean, Boolean) -> Unit,
+    onApplyScanResult: (
+        ParsedPaystubResult,
+        Boolean,
+        Boolean,
+        Boolean,
+        Boolean,
+        List<DetectedCustomTax>,
+        List<DetectedOtherDeduction>
+    ) -> Unit,
     onToggleAutoBackupOnChange: (Boolean) -> Unit,
     onToggleDailyBackup: (Boolean) -> Unit,
     onLinkBackupFile: (Uri) -> Unit,
@@ -175,6 +190,8 @@ fun DeductionsTab(
     val backup = uiState.backupSettings
 
     var showPasteDialog by remember { mutableStateOf(false) }
+    var showCustomTaxDialog by remember { mutableStateOf(false) }
+    var editingCustomTax by remember { mutableStateOf<CustomTax?>(null) }
     var showDeductionDialog by remember { mutableStateOf(false) }
     var editingDeduction by remember { mutableStateOf<CustomDeduction?>(null) }
     var showPayrollDialog by remember { mutableStateOf(false) }
@@ -326,7 +343,7 @@ fun DeductionsTab(
                                 color = Color.White
                             )
                             Text(
-                                text = "Auto-fills rates, Federal/NY taxes, Union Dues, HRA & 401(k)",
+                                text = "Auto-fills rates, ALL taxes, Union Dues, 401(k) & custom deductions",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.9f)
                             )
@@ -616,10 +633,13 @@ fun DeductionsTab(
 
         // 4. Federal & New York Taxes Card
         item {
+            val customTaxSuffix = if (settings.customTaxes.isNotEmpty()) {
+                " · +${settings.customTaxes.size} custom"
+            } else ""
             val taxSummary = if (settings.taxCalculationMode == TaxCalculationMode.PROGRESSIVE_NY_FEDERAL) {
-                "NY + Fed Brackets · ${settings.filingStatus.label} · ${settings.nyLocalTaxType.label}"
+                "NY + Fed Brackets · ${settings.filingStatus.label} · ${settings.nyLocalTaxType.label}$customTaxSuffix"
             } else {
-                "Flat · Fed ${Formatters.percent(settings.federalTaxValue)} · NY ${Formatters.percent(settings.stateTaxValue)}"
+                "Flat · Fed ${Formatters.percent(settings.federalTaxValue)} · NY ${Formatters.percent(settings.stateTaxValue)}$customTaxSuffix"
             }
 
             CollapsibleSectionCard(
@@ -820,6 +840,114 @@ fun DeductionsTab(
                     Switch(checked = settings.includeNyStatutoryTaxes, onCheckedChange = { c -> onUpdatePaySettings { it.copy(includeNyStatutoryTaxes = c) } })
                 }
 
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                Spacer(Modifier.height(6.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Additional Custom Tax Lines",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = {
+                        editingCustomTax = null
+                        showCustomTaxDialog = true
+                    }) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add Tax", maxLines = 1, softWrap = false)
+                    }
+                }
+
+                if (settings.customTaxes.isEmpty()) {
+                    Text(
+                        text = "No extra tax lines yet. Scan a paystub or tap + Add Tax for NY SUI, NJ State Tax, City/Local Tax, Additional Medicare, Transit/MCTMT, etc.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        settings.customTaxes.forEach { tax ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        editingCustomTax = tax
+                                        showCustomTaxDialog = true
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = tax.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val amountStr = when {
+                                            tax.mode == DeductionMode.FIXED_AMOUNT ->
+                                                "${Formatters.currency(tax.value)} / check"
+                                            tax.appliesToTaxableWages ->
+                                                "${Formatters.percent(tax.value)} of taxable"
+                                            else ->
+                                                "${Formatters.percent(tax.value)} of gross"
+                                        }
+                                        Text(
+                                            text = "$amountStr · Tap to edit",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Row {
+                                        IconButton(
+                                            onClick = {
+                                                editingCustomTax = tax
+                                                showCustomTaxDialog = true
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Edit,
+                                                contentDescription = "Edit ${tax.name}",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onRemoveCustomTax(tax.id) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.DeleteOutline,
+                                                contentDescription = "Remove ${tax.name}",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                 Spacer(Modifier.height(10.dp))
                 Text("Paycheck Frequency", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(6.dp))
@@ -1275,6 +1403,17 @@ fun DeductionsTab(
         )
     }
 
+    if (showCustomTaxDialog) {
+        CustomTaxEditorDialog(
+            initial = editingCustomTax,
+            onDismiss = { showCustomTaxDialog = false },
+            onSave = { tax ->
+                onUpsertCustomTax(tax)
+                showCustomTaxDialog = false
+            }
+        )
+    }
+
     if (showDeductionDialog) {
         CustomDeductionEditorDialog(
             initial = editingDeduction,
@@ -1297,12 +1436,20 @@ fun DeductionsTab(
     }
 
     uiState.scannedPaystub?.let { parsed ->
-        ScanReviewDialog(
+        PaystubReviewDialog(
             result = parsed,
             onGrossChanged = onUpdateScannedGross,
             onDismiss = onDismissScanResult,
-            onApply = { applyRates, useProgressive, usePercentages, includeGap ->
-                onApplyScanResult(parsed, applyRates, useProgressive, usePercentages, includeGap)
+            onApply = { applyRates, useProgressive, usePercentages, includeGap, reviewedTaxes, reviewedDeds ->
+                onApplyScanResult(
+                    parsed,
+                    applyRates,
+                    useProgressive,
+                    usePercentages,
+                    includeGap,
+                    reviewedTaxes,
+                    reviewedDeds
+                )
             }
         )
     }
@@ -1446,6 +1593,155 @@ private fun SettingsActionRow(
     }
 }
 
+private enum class CustomTaxModeOption(val label: String) {
+    PERCENT_GROSS("% of Gross"),
+    PERCENT_TAXABLE("% of Taxable"),
+    FIXED_DOLLAR("\$ Fixed")
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun CustomTaxEditorDialog(
+    initial: CustomTax?,
+    onDismiss: () -> Unit,
+    onSave: (CustomTax) -> Unit
+) {
+    var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
+    var valueText by remember(initial?.id) {
+        mutableStateOf(initial?.let { Formatters.decimalInput(it.value) } ?: "")
+    }
+    var selectedOption by remember(initial?.id) {
+        mutableStateOf(
+            when {
+                initial == null -> CustomTaxModeOption.PERCENT_GROSS
+                initial.mode == DeductionMode.FIXED_AMOUNT -> CustomTaxModeOption.FIXED_DOLLAR
+                initial.appliesToTaxableWages -> CustomTaxModeOption.PERCENT_TAXABLE
+                else -> CustomTaxModeOption.PERCENT_GROSS
+            }
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Add Custom Tax Line" else "Edit Custom Tax") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (initial == null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "NY SUI" to CustomTaxModeOption.PERCENT_GROSS,
+                            "NJ State Tax" to CustomTaxModeOption.PERCENT_TAXABLE,
+                            "City / Local Tax" to CustomTaxModeOption.PERCENT_TAXABLE,
+                            "Additional Medicare" to CustomTaxModeOption.PERCENT_GROSS,
+                            "Transit / MCTMT" to CustomTaxModeOption.PERCENT_GROSS
+                        ).forEach { (presetName, presetMode) ->
+                            AssistChip(
+                                onClick = {
+                                    name = presetName
+                                    selectedOption = presetMode
+                                },
+                                label = { Text(presetName, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Tax Name") },
+                    placeholder = { Text("e.g. NY SUI, NJ State Tax, Transit Tax") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                val isFixed = selectedOption == CustomTaxModeOption.FIXED_DOLLAR
+                OutlinedTextField(
+                    value = valueText,
+                    onValueChange = { valueText = it },
+                    label = {
+                        Text(
+                            when (selectedOption) {
+                                CustomTaxModeOption.PERCENT_GROSS -> "Percentage of Gross Pay"
+                                CustomTaxModeOption.PERCENT_TAXABLE -> "Percentage of Taxable Wages"
+                                CustomTaxModeOption.FIXED_DOLLAR -> "Fixed Dollar Amount"
+                            }
+                        )
+                    },
+                    prefix = if (isFixed) ({ Text("$") }) else null,
+                    suffix = if (!isFixed) ({ Text("%") }) else ({ Text("/check") }),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    CustomTaxModeOption.entries.forEachIndexed { idx, option ->
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(idx, CustomTaxModeOption.entries.size),
+                            selected = selectedOption == option,
+                            onClick = { selectedOption = option },
+                            label = {
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        )
+                    }
+                }
+
+                Text(
+                    text = when (selectedOption) {
+                        CustomTaxModeOption.PERCENT_GROSS ->
+                            "Calculated as a percentage of total gross paycheck."
+                        CustomTaxModeOption.PERCENT_TAXABLE ->
+                            "Calculated on income-taxable wages (gross minus Traditional 401(k) & pre-tax deductions)."
+                        CustomTaxModeOption.FIXED_DOLLAR ->
+                            "Flat dollar amount deducted per paycheck."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            val numeric = valueText.toDoubleOrNull()
+            Button(
+                enabled = name.isNotBlank() && numeric != null && numeric >= 0.0,
+                onClick = {
+                    val resolvedMode = if (selectedOption == CustomTaxModeOption.FIXED_DOLLAR) {
+                        DeductionMode.FIXED_AMOUNT
+                    } else {
+                        DeductionMode.PERCENTAGE
+                    }
+                    val appliesToTaxable = selectedOption == CustomTaxModeOption.PERCENT_TAXABLE
+                    val saved = (initial ?: CustomTax(name = name.trim(), value = numeric!!)).copy(
+                        name = name.trim(),
+                        value = numeric!!,
+                        mode = resolvedMode,
+                        appliesToTaxableWages = appliesToTaxable
+                    )
+                    onSave(saved)
+                }
+            ) {
+                Text(if (initial == null) "Add Tax" else "Save Changes")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun CustomDeductionEditorDialog(
@@ -1477,8 +1773,11 @@ private fun CustomDeductionEditorDialog(
                             "HRA Deduction" to true,
                             "Health / Medical" to true,
                             "Dental" to true,
+                            "Vision" to true,
                             "Annuity Fund" to false,
-                            "Vacation Fund" to false
+                            "Vacation Fund" to false,
+                            "401(k) Loan" to false,
+                            "Apprentice / Ed Fund" to false
                         ).forEach { (presetName, presetPreTax) ->
                             AssistChip(
                                 onClick = {
@@ -1495,7 +1794,7 @@ private fun CustomDeductionEditorDialog(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Deduction Name") },
-                    placeholder = { Text("e.g. HRA, Health Insurance, Annuity") },
+                    placeholder = { Text("e.g. HRA, Health Insurance, Annuity, 401k Loan") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1631,28 +1930,77 @@ private fun PastePaystubDialog(
 }
 
 @Composable
-private fun ScanReviewDialog(
+private fun PaystubReviewDialog(
     result: ParsedPaystubResult,
     onGrossChanged: (Double?) -> Unit,
     onDismiss: () -> Unit,
-    onApply: (applyHourlyRates: Boolean, useProgressiveBrackets: Boolean, usePercentages: Boolean, includeGap: Boolean) -> Unit
+    onApply: (
+        applyHourlyRates: Boolean,
+        useProgressiveBrackets: Boolean,
+        usePercentages: Boolean,
+        includeGap: Boolean,
+        reviewedCustomTaxes: List<DetectedCustomTax>,
+        reviewedCustomDeductions: List<DetectedOtherDeduction>
+    ) -> Unit
 ) {
     var grossText by remember(result.rawText) {
         mutableStateOf(result.grossPay?.let { Formatters.decimalInput(it) } ?: "")
     }
-    var applyRates by remember { mutableStateOf(result.regularHourlyRate != null || result.overtimeHourlyRate != null) }
-    var useProgressiveBrackets by remember { mutableStateOf(true) }
-    var usePercentages by remember { mutableStateOf(result.grossPay != null) }
-    var includeGap by remember { mutableStateOf(result.unaccountedDeductionAmount != null) }
-    var showRawText by remember { mutableStateOf(false) }
+    var reviewedCustomTaxes by remember(result.rawText) { mutableStateOf(result.customTaxes) }
+    var reviewedCustomDeductions by remember(result.rawText) { mutableStateOf(result.otherDeductions) }
+    var applyRates by remember(result.rawText) {
+        mutableStateOf(result.regularHourlyRate != null || result.overtimeHourlyRate != null)
+    }
+    var useProgressiveBrackets by remember(result.rawText) { mutableStateOf(true) }
+    var usePercentages by remember(result.rawText) { mutableStateOf(result.grossPay != null) }
+    var includeGap by remember(result.rawText) { mutableStateOf(result.unaccountedDeductionAmount != null) }
+    var showRawText by remember(result.rawText) { mutableStateOf(false) }
+
+    // Inline editors for adding/editing custom taxes & custom deductions directly in review
+    var showAddTaxInReview by remember { mutableStateOf(false) }
+    var editingReviewTaxIndex by remember { mutableStateOf<Int?>(null) }
+    var showAddDedInReview by remember { mutableStateOf(false) }
+    var editingReviewDedIndex by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(result.grossPay) {
         if (result.grossPay != null && !usePercentages) usePercentages = true
     }
 
+    val gross = result.grossPay?.takeIf { it > 0.0 }
+    val preTaxSum = reviewedCustomDeductions.filter { it.isPreTax }.sumOf { it.amount }
+    val incomeTaxable = gross?.let { (it - (result.traditional401kAmount ?: 0.0) - preTaxSum).coerceAtLeast(1.0) }
+
+    val standardTotal = listOfNotNull(
+        result.federalTaxAmount,
+        result.stateTaxAmount,
+        result.localTaxAmount,
+        result.socialSecurityAmount,
+        result.medicareAmount,
+        result.nyPflAmount,
+        result.nySdiAmount,
+        result.unionDuesAmount,
+        result.traditional401kAmount,
+        result.roth401kAmount
+    ).sum()
+    val allTaxesAndDeductions = standardTotal +
+        reviewedCustomTaxes.sumOf { it.amount } +
+        reviewedCustomDeductions.sumOf { it.amount }
+    val estNet = gross?.let { (it - allTaxesAndDeductions).coerceAtLeast(0.0) }
+    val liveGap = if (gross != null && result.netPay != null && result.netPay > 0.0 && gross > result.netPay) {
+        val diff = (gross - result.netPay) - allTaxesAndDeductions
+        if (diff > 1.50) round(diff * 100.0) / 100.0 else null
+    } else null
+    val liveGapPercent = if (gross != null && liveGap != null) {
+        round((liveGap / gross) * 10000.0) / 100.0
+    } else null
+
+    val hasAnyItems = result.hasAnyDeductions ||
+        reviewedCustomTaxes.isNotEmpty() ||
+        reviewedCustomDeductions.isNotEmpty()
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Scanned Paycheck Breakdown") },
+        title = { Text("Review Scanned Paystub") },
         text = {
             Column(
                 modifier = Modifier
@@ -1673,9 +2021,9 @@ private fun ScanReviewDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (result.grossPay == null || result.grossPay <= 0.0) {
+                if (gross == null) {
                     Text(
-                        text = "Tip: Type your paycheck Gross Pay above to convert Union Dues, HRA & deductions to % automatically.",
+                        text = "Tip: Type your paycheck Gross Pay above to convert taxes, Union Dues & deductions to % automatically.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.tertiary
                     )
@@ -1687,105 +2035,232 @@ private fun ScanReviewDialog(
                     )
                 }
 
-                result.netPay?.let { net ->
+                // Live Reconciliation Bar: Gross - All Taxes & Deductions = Est. Net (vs Scanned Net)
+                if (gross != null && estNet != null) {
+                    val scannedNet = result.netPay
+                    val netMatches = scannedNet != null && abs(estNet - scannedNet) <= 1.50
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (netMatches) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Gross ${Formatters.currency(gross)} − ${Formatters.currency(allTaxesAndDeductions)} = Est. Net ${Formatters.currency(estNet)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (netMatches) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                }
+                            )
+                            if (scannedNet != null) {
+                                val diff = estNet - scannedNet
+                                val statusText = if (netMatches) {
+                                    "Matches scanned Net Pay (${Formatters.currency(scannedNet)})!"
+                                } else {
+                                    "Scanned Net: ${Formatters.currency(scannedNet)} (${Formatters.signedCurrency(diff)} diff)"
+                                }
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (netMatches) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else if (result.netPay != null) {
                     Text(
-                        text = "Detected Net Pay on Stub: ${Formatters.currency(net)}",
+                        text = "Detected Net Pay on Stub: ${Formatters.currency(result.netPay)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
 
-                if (!result.hasAnyDeductions && result.regularHourlyRate == null) {
+                HorizontalDivider()
+
+                // --- TAXES SECTION ---
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "No deduction lines were recognized automatically. Try a sharper photo of the Taxes & Deductions section or view the scanned text below.",
+                        text = "Taxes",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    TextButton(
+                        onClick = {
+                            editingReviewTaxIndex = null
+                            showAddTaxInReview = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Add Tax", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                    }
+                }
+
+                DetectedLineItem("Federal Tax", result.federalTaxAmount, result.federalTaxPercent)
+                DetectedLineItem("NY State Tax", result.stateTaxAmount, result.stateTaxPercent)
+                DetectedLineItem(
+                    label = result.detectedNyLocalType?.label ?: "Local / NYC Tax",
+                    amount = result.localTaxAmount,
+                    percent = result.localTaxPercent
+                )
+                if (result.socialSecurityAmount != null || result.medicareAmount != null) {
+                    val ficaSum = (result.socialSecurityAmount ?: 0.0) + (result.medicareAmount ?: 0.0)
+                    DetectedLineItem("FICA (SS + Medicare)", ficaSum, null)
+                }
+                if (result.nyPflAmount != null || result.nySdiAmount != null) {
+                    val nyStat = (result.nyPflAmount ?: 0.0) + (result.nySdiAmount ?: 0.0)
+                    DetectedLineItem("NY PFL / SDI", nyStat, null)
+                }
+
+                reviewedCustomTaxes.forEachIndexed { idx, tax ->
+                    val denom = if (tax.appliesToTaxableWages) incomeTaxable else gross
+                    val pct = denom?.let { round((tax.amount / it) * 10000.0) / 100.0 }
+                    val subLabel = if (tax.appliesToTaxableWages) "${tax.name} (taxable)" else tax.name
+                    EditableReviewLineItem(
+                        label = subLabel,
+                        amount = tax.amount,
+                        percent = pct,
+                        onEdit = {
+                            editingReviewTaxIndex = idx
+                            showAddTaxInReview = true
+                        },
+                        onRemove = {
+                            reviewedCustomTaxes = reviewedCustomTaxes.toMutableList().apply { removeAt(idx) }
+                        }
+                    )
+                }
+
+                HorizontalDivider()
+
+                // --- DEDUCTIONS & 401(K) SECTION ---
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Deductions & 401(k)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    TextButton(
+                        onClick = {
+                            editingReviewDedIndex = null
+                            showAddDedInReview = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Add Deduction", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                    }
+                }
+
+                DetectedLineItem("Union Dues", result.unionDuesAmount, result.unionDuesPercent)
+                DetectedLineItem("Traditional 401(k)", result.traditional401kAmount, result.traditional401kPercent)
+                DetectedLineItem("Roth 401(k)", result.roth401kAmount, result.roth401kPercent)
+
+                reviewedCustomDeductions.forEachIndexed { idx, ded ->
+                    val pct = gross?.let { round((ded.amount / it) * 10000.0) / 100.0 }
+                    val label = if (ded.isPreTax) "${ded.name} (pre-tax)" else ded.name
+                    EditableReviewLineItem(
+                        label = label,
+                        amount = ded.amount,
+                        percent = pct,
+                        onEdit = {
+                            editingReviewDedIndex = idx
+                            showAddDedInReview = true
+                        },
+                        onRemove = {
+                            reviewedCustomDeductions = reviewedCustomDeductions.toMutableList().apply { removeAt(idx) }
+                        }
+                    )
+                }
+
+                if (!hasAnyItems && result.regularHourlyRate == null) {
+                    Text(
+                        text = "No deduction lines were recognized automatically. Tap + Add Tax / + Add Deduction above, or try a sharper photo.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
-                } else {
-                    HorizontalDivider()
-                    DetectedLineItem("Federal Tax", result.federalTaxAmount, result.federalTaxPercent)
-                    DetectedLineItem("NY State Tax", result.stateTaxAmount, result.stateTaxPercent)
-                    DetectedLineItem(
-                        label = result.detectedNyLocalType?.label ?: "Local / NYC Tax",
-                        amount = result.localTaxAmount,
-                        percent = result.localTaxPercent
-                    )
-                    if (result.socialSecurityAmount != null || result.medicareAmount != null) {
-                        val ficaSum = (result.socialSecurityAmount ?: 0.0) + (result.medicareAmount ?: 0.0)
-                        DetectedLineItem("FICA (SS + Medicare)", ficaSum, null)
-                    }
-                    if (result.nyPflAmount != null || result.nySdiAmount != null) {
-                        val nyStat = (result.nyPflAmount ?: 0.0) + (result.nySdiAmount ?: 0.0)
-                        DetectedLineItem("NY PFL / SDI", nyStat, null)
-                    }
-                    DetectedLineItem("Union Dues", result.unionDuesAmount, result.unionDuesPercent)
-                    DetectedLineItem("Traditional 401(k)", result.traditional401kAmount, result.traditional401kPercent)
-                    DetectedLineItem("Roth 401(k)", result.roth401kAmount, result.roth401kPercent)
+                }
 
-                    result.otherDeductions.forEach { other ->
-                        DetectedLineItem(
-                            label = if (other.isPreTax) "${other.name} (pre-tax)" else other.name,
-                            amount = other.amount,
-                            percent = other.percentOfGross
-                        )
-                    }
-
-                    if (result.unaccountedDeductionAmount != null && result.unaccountedDeductionAmount > 1.50) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
-                            modifier = Modifier.fillMaxWidth()
+                if (liveGap != null && liveGap > 1.50) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(checked = includeGap, onCheckedChange = { includeGap = it })
-                                Text(
-                                    text = "Capture remaining ${Formatters.currency(result.unaccountedDeductionAmount)} " +
-                                        "(${result.unaccountedDeductionPercent?.let { Formatters.percent(it) } ?: ""}) " +
-                                        "as Other Deductions so Net Pay matches your stub",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider()
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = useProgressiveBrackets, onCheckedChange = { useProgressiveBrackets = it })
-                        Text(
-                            text = "Use 2026 Progressive Federal + NY brackets (auto-scales taxes on overtime)",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = usePercentages,
-                            enabled = result.grossPay != null && result.grossPay > 0.0,
-                            onCheckedChange = { usePercentages = it }
-                        )
-                        Text(
-                            text = "Convert Union Dues & deductions to % of gross pay",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-
-                    if (result.regularHourlyRate != null || result.overtimeHourlyRate != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = applyRates, onCheckedChange = { applyRates = it })
+                            Checkbox(checked = includeGap, onCheckedChange = { includeGap = it })
                             Text(
-                                text = "Update hourly rates (" +
-                                    listOfNotNull(
-                                        result.regularHourlyRate?.let { "Reg ${Formatters.currency(it)}/hr" },
-                                        result.overtimeHourlyRate?.let { "OT ${Formatters.currency(it)}/hr" }
-                                    ).joinToString(", ") + ")",
-                                style = MaterialTheme.typography.bodySmall
+                                text = "Capture remaining ${Formatters.currency(liveGap)} " +
+                                    "(${liveGapPercent?.let { Formatters.percent(it) } ?: ""}) " +
+                                    "as Other Deductions so Net Pay matches your stub",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         }
+                    }
+                }
+
+                HorizontalDivider()
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = useProgressiveBrackets, onCheckedChange = { useProgressiveBrackets = it })
+                    Text(
+                        text = "Use 2026 Progressive Federal + NY brackets (auto-scales taxes on overtime)",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = usePercentages,
+                        enabled = gross != null,
+                        onCheckedChange = { usePercentages = it }
+                    )
+                    Text(
+                        text = "Save custom taxes, Union Dues & deductions as % of gross (off = \$ Fixed / Check)",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                if (result.regularHourlyRate != null || result.overtimeHourlyRate != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = applyRates, onCheckedChange = { applyRates = it })
+                        Text(
+                            text = "Update hourly rates (" +
+                                listOfNotNull(
+                                    result.regularHourlyRate?.let { "Reg ${Formatters.currency(it)}/hr" },
+                                    result.overtimeHourlyRate?.let { "OT ${Formatters.currency(it)}/hr" }
+                                ).joinToString(", ") + ")",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
 
@@ -1809,9 +2284,256 @@ private fun ScanReviewDialog(
         },
         confirmButton = {
             Button(
-                enabled = result.hasAnyDeductions || (applyRates && (result.regularHourlyRate != null || result.overtimeHourlyRate != null)),
-                onClick = { onApply(applyRates, useProgressiveBrackets, usePercentages, includeGap) }
-            ) { Text("Auto-Fill All") }
+                enabled = hasAnyItems || (applyRates && (result.regularHourlyRate != null || result.overtimeHourlyRate != null)),
+                onClick = {
+                    onApply(
+                        applyRates,
+                        useProgressiveBrackets,
+                        usePercentages,
+                        includeGap,
+                        reviewedCustomTaxes,
+                        reviewedCustomDeductions
+                    )
+                }
+            ) { Text("Apply All") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+
+    if (showAddTaxInReview) {
+        val editing = editingReviewTaxIndex?.let { reviewedCustomTaxes.getOrNull(it) }
+        ReviewCustomTaxItemDialog(
+            initial = editing,
+            onDismiss = { showAddTaxInReview = false },
+            onSave = { saved ->
+                val idx = editingReviewTaxIndex
+                reviewedCustomTaxes = if (idx != null && idx in reviewedCustomTaxes.indices) {
+                    reviewedCustomTaxes.toMutableList().apply { this[idx] = saved }
+                } else {
+                    reviewedCustomTaxes + saved
+                }
+                showAddTaxInReview = false
+            }
+        )
+    }
+
+    if (showAddDedInReview) {
+        val editing = editingReviewDedIndex?.let { reviewedCustomDeductions.getOrNull(it) }
+        ReviewCustomDeductionItemDialog(
+            initial = editing,
+            onDismiss = { showAddDedInReview = false },
+            onSave = { saved ->
+                val idx = editingReviewDedIndex
+                reviewedCustomDeductions = if (idx != null && idx in reviewedCustomDeductions.indices) {
+                    reviewedCustomDeductions.toMutableList().apply { this[idx] = saved }
+                } else {
+                    reviewedCustomDeductions + saved
+                }
+                showAddDedInReview = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun EditableReviewLineItem(
+    label: String,
+    amount: Double,
+    percent: Double?,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onEdit)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val pctText = percent?.let { " → ${Formatters.percent(it)}" } ?: ""
+                Text(
+                    text = "${Formatters.currency(amount)}$pctText",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    Icons.Default.Edit,
+                    contentDescription = "Edit $label",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            IconButton(onClick = onRemove, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    Icons.Default.DeleteOutline,
+                    contentDescription = "Remove $label",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewCustomTaxItemDialog(
+    initial: DetectedCustomTax?,
+    onDismiss: () -> Unit,
+    onSave: (DetectedCustomTax) -> Unit
+) {
+    var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
+    var amountText by remember(initial) {
+        mutableStateOf(initial?.let { Formatters.decimalInput(it.amount) } ?: "")
+    }
+    var appliesToTaxable by remember(initial) { mutableStateOf(initial?.appliesToTaxableWages ?: false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Add Scanned Tax Line" else "Edit Scanned Tax") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Tax Name") },
+                    placeholder = { Text("e.g. NJ State Tax, NY SUI, Transit Tax") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text("Amount on Paystub") },
+                    prefix = { Text("$") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Apply % to taxable wages", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                        Text(
+                            "OFF = % of gross pay; ON = % of taxable wages",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = appliesToTaxable, onCheckedChange = { appliesToTaxable = it })
+                }
+            }
+        },
+        confirmButton = {
+            val amt = amountText.toDoubleOrNull()
+            Button(
+                enabled = name.isNotBlank() && amt != null && amt >= 0.0,
+                onClick = {
+                    onSave(
+                        DetectedCustomTax(
+                            name = name.trim(),
+                            amount = amt!!,
+                            appliesToTaxableWages = appliesToTaxable
+                        )
+                    )
+                }
+            ) { Text(if (initial == null) "Add" else "Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun ReviewCustomDeductionItemDialog(
+    initial: DetectedOtherDeduction?,
+    onDismiss: () -> Unit,
+    onSave: (DetectedOtherDeduction) -> Unit
+) {
+    var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
+    var amountText by remember(initial) {
+        mutableStateOf(initial?.let { Formatters.decimalInput(it.amount) } ?: "")
+    }
+    var isPreTax by remember(initial) { mutableStateOf(initial?.isPreTax ?: false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Add Scanned Deduction" else "Edit Scanned Deduction") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Deduction Name") },
+                    placeholder = { Text("e.g. JIB Welfare, 401k Loan, Aflac, PAC") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text("Amount on Paystub") },
+                    prefix = { Text("$") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Pre-tax deduction", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                        Text(
+                            "ON for HRA, Medical, Dental, Vision, HSA/FSA",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = isPreTax, onCheckedChange = { isPreTax = it })
+                }
+            }
+        },
+        confirmButton = {
+            val amt = amountText.toDoubleOrNull()
+            Button(
+                enabled = name.isNotBlank() && amt != null && amt >= 0.0,
+                onClick = {
+                    onSave(
+                        DetectedOtherDeduction(
+                            name = name.trim(),
+                            amount = amt!!,
+                            isPreTax = isPreTax
+                        )
+                    )
+                }
+            ) { Text(if (initial == null) "Add" else "Save") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

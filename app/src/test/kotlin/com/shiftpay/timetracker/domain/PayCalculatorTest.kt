@@ -165,4 +165,88 @@ class PayCalculatorTest {
         assertEquals(0.60, overtimeWeek.nySdiAmount, 0.01)
         assertTrue(overtimeWeek.netPay > regularWeek.netPay)
     }
+
+    @Test
+    fun appliesUnlimitedCustomTaxesAcrossAllModesAndMergesAcrossPeriods() {
+        val settings = PaySettings(
+            regularHourlyRate = 50.0,
+            taxCalculationMode = TaxCalculationMode.FLAT_CUSTOM,
+            includeFicaTaxes = false,
+            includeNyStatutoryTaxes = false,
+            federalTaxValue = 10.0,
+            stateTaxValue = 5.0,
+            localTaxValue = 0.0,
+            contribution401kType = Contribution401kType.TRADITIONAL,
+            traditional401kPercent = 10.0,
+            customDeductions = listOf(
+                CustomDeduction(name = "HRA", value = 100.0, mode = DeductionMode.FIXED_AMOUNT, isPreTax = true)
+            ),
+            customTaxes = listOf(
+                com.shiftpay.timetracker.model.CustomTax(
+                    name = "NY SUI",
+                    value = 0.5,
+                    mode = DeductionMode.PERCENTAGE,
+                    appliesToTaxableWages = false
+                ),
+                com.shiftpay.timetracker.model.CustomTax(
+                    name = "NJ State Tax",
+                    value = 4.0,
+                    mode = DeductionMode.PERCENTAGE,
+                    appliesToTaxableWages = true
+                ),
+                com.shiftpay.timetracker.model.CustomTax(
+                    name = "Local Occupational Tax",
+                    value = 12.50,
+                    mode = DeductionMode.FIXED_AMOUNT
+                )
+            )
+        )
+
+        // Week 1: 40 hrs * $50 = $2,000 gross
+        // Trad 401(k) = $200, Pre-tax HRA = $100 => Income Taxable Wages = $1,700
+        // Fed = $170, NY = $85
+        // Custom taxes:
+        //   NY SUI = 0.5% of $2,000 = $10.00
+        //   NJ State Tax = 4.0% of $1,700 = $68.00
+        //   Local Occupational Tax = $12.50
+        // Total custom taxes = $90.50; Total taxes = $170 + $85 + $90.50 = $345.50
+        // Total deductions = $345.50 + $200 + $100 = $645.50; Net = $1,354.50
+        val week1 = TimeEntry(dateIso = "2026-12-07", straightHours = 40.0, overtimeHours = 0.0)
+        val single = PayCalculator.calculatePeriodSummary(listOf(week1), settings)
+
+        assertEquals(2000.0, single.grossPay, 0.01)
+        assertEquals(1700.0, single.federalTaxableIncome, 0.01)
+        assertEquals(3, single.itemizedCustomTaxes.size)
+        assertEquals(10.00, single.itemizedCustomTaxes[0].amount, 0.01)
+        assertEquals(68.00, single.itemizedCustomTaxes[1].amount, 0.01)
+        assertEquals(12.50, single.itemizedCustomTaxes[2].amount, 0.01)
+        assertEquals(90.50, single.customTaxesAmount, 0.01)
+        assertEquals(345.50, single.totalTaxes, 0.01)
+        assertEquals(645.50, single.totalDeductions, 0.01)
+        assertEquals(1354.50, single.netPay, 0.01)
+
+        // Two separate payroll weeks merged
+        val week2 = TimeEntry(dateIso = "2026-12-14", straightHours = 40.0, overtimeHours = 0.0)
+        val merged = PayCalculator.calculatePeriodSummary(
+            entries = listOf(week1, week2),
+            settings = settings,
+            payrollSettings = com.shiftpay.timetracker.model.PayrollPeriodSettings(),
+            groupByPayrollPeriods = true
+        )
+        assertEquals(181.00, merged.customTaxesAmount, 0.01)
+        assertEquals(3, merged.itemizedCustomTaxes.size)
+        assertEquals(2709.00, merged.netPay, 0.01)
+    }
+
+    @Test
+    fun legacyPaySettingsJsonWithoutCustomTaxesDecodesCleanly() {
+        val legacyJson = """{"regularHourlyRate":32.5,"federalTaxValue":12.0}"""
+        val decoded = TEST_JSON.decodeFromString<PaySettings>(legacyJson)
+        assertEquals(32.5, decoded.regularHourlyRate, 0.01)
+        assertTrue(decoded.customTaxes.isEmpty())
+    }
+
+    companion object {
+        private val TEST_JSON = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    }
 }

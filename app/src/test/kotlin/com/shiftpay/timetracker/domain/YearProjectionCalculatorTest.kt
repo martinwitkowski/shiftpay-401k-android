@@ -247,4 +247,45 @@ class YearProjectionCalculatorTest {
         assertTrue(year2025.monthlyPoints[10].hasLoggedShifts) // Nov
         assertTrue(year2025.cumulativePoints.all { it.isActual })
     }
+
+    @Test
+    fun includesCustomTaxesInYtdAndProjectedAnnualTaxes() {
+        val paySettings = PaySettings(
+            regularHourlyRate = 40.0,
+            taxCalculationMode = TaxCalculationMode.FLAT_CUSTOM,
+            includeFicaTaxes = false,
+            includeNyStatutoryTaxes = false,
+            federalTaxValue = 10.0,
+            stateTaxValue = 5.0,
+            localTaxValue = 0.0,
+            traditional401kPercent = 0.0,
+            payPeriodsPerYear = 52,
+            customTaxes = listOf(
+                com.shiftpay.timetracker.model.CustomTax(
+                    name = "NY SUI",
+                    value = 1.0,
+                    mode = DeductionMode.PERCENTAGE,
+                    appliesToTaxableWages = false
+                ),
+                com.shiftpay.timetracker.model.CustomTax(
+                    name = "Transit Tax",
+                    value = 10.0,
+                    mode = DeductionMode.FIXED_AMOUNT
+                )
+            )
+        )
+        // 1 week: 25 hrs * $40 = $1,000 gross
+        // Custom taxes = 1% ($10) + $10 fixed = $20/wk -> $1,040/yr projected
+        val result = YearProjectionCalculator.calculate(
+            entries = listOf(TimeEntry(dateIso = "2026-01-05", straightHours = 25.0, overtimeHours = 0.0)),
+            paySettings = paySettings,
+            payrollSettings = defaultPayroll,
+            today = LocalDate.of(2026, 1, 10)
+        )
+
+        assertEquals(20.0, result.ytdCustomTaxes, 0.01)
+        assertEquals(20.0 * 52.0, result.projectedAnnualCustomTaxes, 0.01)
+        assertEquals(170.0, result.ytdTotalTaxes, 0.01) // $100 fed + $50 state + $20 custom
+        assertEquals(170.0 * 52.0, result.projectedAnnualTaxes, 0.01)
+    }
 }

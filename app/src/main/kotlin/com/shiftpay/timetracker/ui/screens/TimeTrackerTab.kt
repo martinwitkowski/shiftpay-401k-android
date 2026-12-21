@@ -899,6 +899,13 @@ private fun PaySummaryHeroCard(
                                 amountColor = negativeColor
                             )
                         }
+                        summary.itemizedCustomTaxes.forEach { customTax ->
+                            BreakdownRow(
+                                label = customTax.name,
+                                amount = "-${Formatters.currency(customTax.amount)}",
+                                amountColor = negativeColor
+                            )
+                        }
                         if (summary.unionDuesAmount > 0.0) {
                             BreakdownRow(
                                 label = "Union Dues",

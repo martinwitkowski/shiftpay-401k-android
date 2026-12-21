@@ -24,6 +24,12 @@ data class ItemizedCustomDeduction(
     val isPreTax: Boolean
 )
 
+data class ItemizedCustomTax(
+    val name: String,
+    val amount: Double,
+    val appliesToTaxableWages: Boolean
+)
+
 data class PeriodPaySummary(
     val entryCount: Int,
     val totalStraightHours: Double,
@@ -47,6 +53,8 @@ data class PeriodPaySummary(
     val medicareAmount: Double = 0.0,
     val nyPflAmount: Double = 0.0,
     val nySdiAmount: Double = 0.0,
+    val customTaxesAmount: Double = 0.0,
+    val itemizedCustomTaxes: List<ItemizedCustomTax> = emptyList(),
     val federalMarginalBracketPercent: Double = 0.0,
     val stateMarginalBracketPercent: Double = 0.0,
     val effectiveTotalTaxRatePercent: Double = 0.0,
@@ -297,8 +305,19 @@ object PayCalculator {
             TaxEngine2026.calculateNySdi(grossPay, payPeriods)
         } else 0.0
 
+        // 6. Unlimited custom taxes (% of Gross, % of Taxable Wages, or Fixed $ / Check)
+        val itemizedCustomTaxes = settings.customTaxes.map { tax ->
+            val taxBase = if (tax.appliesToTaxableWages) incomeTaxableWages else grossPay
+            val amt = when (tax.mode) {
+                DeductionMode.PERCENTAGE -> taxBase * (tax.value.coerceIn(0.0, 100.0) / 100.0)
+                DeductionMode.FIXED_AMOUNT -> tax.value.coerceAtLeast(0.0)
+            }.coerceAtMost(grossPay)
+            ItemizedCustomTax(tax.name, amt, tax.appliesToTaxableWages)
+        }
+        val customTaxesAmount = itemizedCustomTaxes.sumOf { it.amount }
+
         val totalTaxes = federalTaxAmount + stateTaxAmount + localTaxAmount +
-            socialSecurityAmount + medicareAmount + nyPflAmount + nySdiAmount
+            socialSecurityAmount + medicareAmount + nyPflAmount + nySdiAmount + customTaxesAmount
         val totalDeductions = totalTaxes + total401kAmount + unionDuesAmount + preTaxCustom + postTaxCustom
         val netPay = (grossPay - totalDeductions).coerceAtLeast(0.0)
         val effectiveTaxPct = if (grossPay > 0.0) (totalTaxes / grossPay) * 100.0 else 0.0
@@ -326,6 +345,8 @@ object PayCalculator {
             medicareAmount = medicareAmount,
             nyPflAmount = nyPflAmount,
             nySdiAmount = nySdiAmount,
+            customTaxesAmount = customTaxesAmount,
+            itemizedCustomTaxes = itemizedCustomTaxes,
             federalMarginalBracketPercent = federalMarginalPct,
             stateMarginalBracketPercent = stateMarginalPct,
             effectiveTotalTaxRatePercent = effectiveTaxPct,
@@ -353,6 +374,16 @@ object PayCalculator {
                     isPreTax = key.second
                 )
             }
+        val mergedCustomTaxes = parts
+            .flatMap { it.itemizedCustomTaxes }
+            .groupBy { it.name to it.appliesToTaxableWages }
+            .map { (key, list) ->
+                ItemizedCustomTax(
+                    name = key.first,
+                    amount = list.sumOf { it.amount },
+                    appliesToTaxableWages = key.second
+                )
+            }
         return PeriodPaySummary(
             entryCount = parts.sumOf { it.entryCount },
             totalStraightHours = parts.sumOf { it.totalStraightHours },
@@ -376,6 +407,8 @@ object PayCalculator {
             medicareAmount = parts.sumOf { it.medicareAmount },
             nyPflAmount = parts.sumOf { it.nyPflAmount },
             nySdiAmount = parts.sumOf { it.nySdiAmount },
+            customTaxesAmount = parts.sumOf { it.customTaxesAmount },
+            itemizedCustomTaxes = mergedCustomTaxes,
             federalMarginalBracketPercent = parts.maxOfOrNull { it.federalMarginalBracketPercent } ?: 0.0,
             stateMarginalBracketPercent = parts.maxOfOrNull { it.stateMarginalBracketPercent } ?: 0.0,
             effectiveTotalTaxRatePercent = if (gross > 0.0) (totalTaxes / gross) * 100.0 else 0.0,

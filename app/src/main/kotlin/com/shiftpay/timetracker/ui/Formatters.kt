@@ -58,6 +58,15 @@ object Formatters {
         }
     }
 
+    fun signedHours(value: Double): String {
+        val prefix = when {
+            value > 0.005 -> "+"
+            value < -0.005 -> "-"
+            else -> ""
+        }
+        return "$prefix${hours(abs(value))}"
+    }
+
     fun percent(value: Double): String {
         return "${"%.2f".format(value).trimEnd('0').trimEnd('.')}%"
     }

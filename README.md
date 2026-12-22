@@ -3,12 +3,13 @@
 An Android shift-tracking, income analytics, 2026 Federal & New York progressive withholding, Year Projection, Monthly Income charts, union dues & paystub OCR scanner, custom payroll cutoff, recurring shifts, daily quick-add overtime reminder, CSV spreadsheet backup, and 401(k) projection app built with Kotlin, Jetpack Compose, Material 3, and on-device Google ML Kit OCR.
 
 ## Direct Download for Android Phone (No Cable Needed)
-1. On your Android phone, tap here to download the latest APK (`v1.9.0`):
-   **[Download ShiftPay-v1.9.0.apk](https://github.com/martinwitkowski/shiftpay-401k-android/raw/main/releases/ShiftPay-v1.9.0.apk)**
+1. On your Android phone, tap here to download the latest APK (`v1.10.0`):
+   **[Download ShiftPay-v1.10.0.apk](https://github.com/martinwitkowski/shiftpay-401k-android/raw/main/releases/ShiftPay-v1.10.0.apk)**
 2. Open the downloaded `.apk` file from your phone's notification bar or **Files / Downloads** app.
 3. Tap **Update** (your existing logged shifts, rates, and settings are preserved!) or **Install** if installing for the first time.
 
 ## Features
+- **Paystub Period Date Matching & Discrepancy Reconciliation**: Tap **Scan Check** right from the Shift Pay home screen (or Settings) to analyze the pay period dates and hours at the top of your paystub, automatically match them against your manually logged shifts for that period, compare **every field** (Straight/OT hours, rates, Gross, Federal/NY/Local/FICA/Statutory/Custom taxes, 401(k), Union Dues, Custom Deductions, and Net Pay), fix hours discrepancies inline or with 1-tap auto-match, auto-calibrate extra Federal/State withholding, and clean up extra lines so your app stays matched to your check.
 - **Monthly Income Chart on Main Screen**: Interactive 12-month bar chart right on the **Shift Pay** home screen showing monthly Gross vs. Net and Straight vs. Overtime income, with tap-to-inspect monthly totals and live updates as shifts are added.
 - **Year Projection Tab**: Dynamically calculates your projected annual **Net, Gross, Taxes, and 401(k) contributions + estimated 1-year return** from your active pay pace, with 3 live charts (Annual Split Donut Chart, 12-Month Cumulative Actual vs. Projected Trajectory, and Taxes & 401(k) Breakdown Bars).
 - **Multiple Shifts Per Day, Overnight Times & Work Locations**: Log split or double shifts on the same day (e.g. `7:00 AM – 2:00 PM` + `5:00 PM – 1:00 AM`), auto-calculate shift hours from start/end times, tag each shift with a **Work Location** (with 1-tap recent site chips & location filter), and export start/end times + locations to CSV.

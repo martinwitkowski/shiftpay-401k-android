@@ -2,6 +2,7 @@ package com.shiftpay.timetracker.domain
 
 import com.shiftpay.timetracker.model.Contribution401kType
 import com.shiftpay.timetracker.model.NyLocalTaxType
+import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -50,7 +51,12 @@ data class ParsedPaystubResult(
     val detectedNyLocalType: NyLocalTaxType? = null,
     val detectedFica: Boolean = false,
     val detectedNyStatutory: Boolean = false,
-    val matchedLines: List<String> = emptyList()
+    val matchedLines: List<String> = emptyList(),
+    val payPeriodStartDateIso: String? = null,
+    val payPeriodEndDateIso: String? = null,
+    val payDateIso: String? = null,
+    val straightHours: Double? = null,
+    val overtimeHours: Double? = null
 ) {
     val hasAnyDeductions: Boolean
         get() = federalTaxAmount != null ||
@@ -156,6 +162,45 @@ object PaystubParser {
     private val MONEY_REGEX = Regex("""(?<!\d)(?:\(?-?\$?\s*\d{1,3}(?:,\d{3})*\.\d{2}\)?|\(?-?\$\s*\d+(?:,\d{3})*(?:\.\d{2})?\)?)(?!\d)""")
     private val NEGATIVE_MONEY_REGEX = Regex("""(?<!\d)(?:-\s*\$?\s*\d{1,3}(?:,\d{3})*\.\d{2}|\(\s*\$?\s*\d{1,3}(?:,\d{3})*\.\d{2}\s*\))""")
     private val RATE_KEYWORD_REGEX = Regex("""(?i)(?:rate|@/hr|/hr|\bhr\b)""")
+    private val EXPLICIT_HOURS_REGEX = Regex("""(?i)(?<![/\$\d.])(\d{1,3}(?:\.\d{1,2})?)\s*(?:hours?|hrs?\.?|h)\b""")
+    private val TABULAR_NUMBER_REGEX = Regex("""(?<!\d)(\$?\s*\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\$?\s*\d+(?:\.\d{1,2})?)(?!\d)""")
+
+    // Date matching patterns
+    private val MONTH_NAMES = mapOf(
+        "jan" to 1, "january" to 1,
+        "feb" to 2, "february" to 2,
+        "mar" to 3, "march" to 3,
+        "apr" to 4, "april" to 4,
+        "may" to 5,
+        "jun" to 6, "june" to 6,
+        "jul" to 7, "july" to 7,
+        "aug" to 8, "august" to 8,
+        "sep" to 9, "sept" to 9, "september" to 9,
+        "oct" to 10, "october" to 10,
+        "nov" to 11, "november" to 11,
+        "dec" to 12, "december" to 12
+    )
+    private val ISO_DATE_REGEX = Regex("""(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)""")
+    private val US_DATE_REGEX = Regex("""(?<!\d)(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})(?!\d)""")
+    private val MONTH_FIRST_DATE_REGEX = Regex(
+        """(?i)\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{2,4})\b"""
+    )
+    private val DAY_FIRST_DATE_REGEX = Regex(
+        """(?i)\b(\d{1,2})(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?,?\s+(\d{2,4})\b"""
+    )
+    private val PAY_DATE_LABEL_REGEX = Regex(
+        """(?i)\b(?:pay\s*date|check\s*date|advice\s*date|issue\s*date|payment\s*date|date\s*paid)\b"""
+    )
+    private val PERIOD_RANGE_LABEL_REGEX = Regex(
+        """(?i)\b(?:pay\s*period|period|payroll\s*period|work\s*week|pay\s*dates?|period\s*dates?|from)\b"""
+    )
+    private val PERIOD_START_LABEL_REGEX = Regex(
+        """(?i)\b(?:(?:pay\s*)?period\s*(?:begin(?:ning|s)?|start(?:ing)?|from)|begin(?:ning)?\s*date|start\s*date|from\s*date)\b"""
+    )
+    private val PERIOD_END_LABEL_REGEX = Regex(
+        """(?i)(?:\b(?:(?:pay\s*)?period\s*(?:end(?:ing|s)?|thru|through|to)|week\s*end(?:ing|s)?|end(?:ing)?\s*date)\b|\bw\s*/\s*e\b|\bp\s*/\s*e\b)"""
+    )
+    private val RANGE_CONNECTOR_REGEX = Regex("""(?i)^\s*(?:[-–—]|to|thru|through)\s*$""")
 
     // Splits side-by-side two-column paystub rows right after a dollar value when a new text label begins.
     // Example: "Federal Tax 225.80 10,120.00   Union Dues 46.20 2,066.40"
@@ -170,6 +215,18 @@ object PaystubParser {
         "type", "code", "deduction", "tax", "taxes", "deductions", "earnings"
     )
 
+    private data class FoundDate(val iso: String, val range: IntRange)
+    private data class ParsedDates(
+        val periodStartIso: String?,
+        val periodEndIso: String?,
+        val payDateIso: String?
+    )
+    private data class EarningsRowExtraction(
+        val hours: Double?,
+        val rate: Double?,
+        val currentPay: Double?
+    )
+
     fun parse(rawText: String): ParsedPaystubResult {
         val rawLines = rawText
             .replace("\r\n", "\n")
@@ -180,14 +237,18 @@ object PaystubParser {
         // Expand any multi-column lines into individual label+amount segments
         val lines = rawLines.flatMap { splitMultiColumnRow(it) }
         val hasExplicitNyStateLine = lines.any { isExplicitNyStateTaxLine(it.lowercase()) }
+        val parsedDates = parsePaystubDates(rawLines)
 
         var currentSection = Section.UNKNOWN
+        var earningsRateBeforeHours = false
         var grossPay: Double? = null
         var netPay: Double? = null
         var regularRate: Double? = null
         var overtimeRate: Double? = null
         var regularPayAmount: Double? = null
         var overtimePayAmount: Double? = null
+        var straightHours: Double? = null
+        var overtimeHours: Double? = null
         var federalTax: Double? = null
         var stateTax: Double? = null
         var localTax: Double? = null
@@ -202,6 +263,13 @@ object PaystubParser {
         val customTaxes = mutableListOf<DetectedCustomTax>()
         val otherDeductions = mutableListOf<DetectedOtherDeduction>()
         val matchedLines = mutableListOf<String>()
+
+        if (parsedDates.periodStartIso != null || parsedDates.periodEndIso != null) {
+            matchedLines.add("Pay Period: ${parsedDates.periodStartIso ?: "?"} – ${parsedDates.periodEndIso ?: "?"}")
+        }
+        if (parsedDates.payDateIso != null) {
+            matchedLines.add("Pay Date: ${parsedDates.payDateIso}")
+        }
 
         fun addOrMergeCustomTax(name: String, amount: Double, appliesToTaxableWages: Boolean = false) {
             val norm = normalizeNameKey(name)
@@ -245,6 +313,11 @@ object PaystubParser {
             val lower = line.lowercase()
             val nextLine = lines.getOrNull(i + 1)
 
+            // Track Earnings column order if header explicitly lists RATE before HOURS
+            if (extractMoneyValues(line).isEmpty() && lower.contains("rate") && lower.contains("hour")) {
+                earningsRateBeforeHours = lower.indexOf("rate") < lower.indexOf("hour")
+            }
+
             // 0. Section header detection (lines with no money values)
             val headerSection = detectSectionHeader(line, lower)
             if (headerSection != null) {
@@ -280,28 +353,44 @@ object PaystubParser {
                 continue
             }
 
-            // 3. Regular / Overtime Hourly Rates & Earnings
-            if (isRegularRateLine(lower)) {
-                if (regularRate == null) {
-                    extractHourlyRate(line, nextLine)?.let { rate ->
-                        regularRate = rate
-                        matchedLines.add("Regular Rate: $${"%.2f".format(rate)}/hr")
-                    }
+            // 3. Regular / Overtime Hourly Rates, Hours & Earnings
+            if (isRegularRateLine(lower, currentSection)) {
+                val row = extractEarningsRow(
+                    line = line,
+                    nextLine = nextLine,
+                    knownRate = regularRate,
+                    rateBeforeHours = earningsRateBeforeHours
+                )
+                if (regularRate == null && row.rate != null) {
+                    regularRate = row.rate
+                    matchedLines.add("Regular Rate: $${"%.2f".format(row.rate)}/hr")
                 }
-                if (regularPayAmount == null) {
-                    regularPayAmount = extractEarningsTotal(line, nextLine)
+                if (row.hours != null) {
+                    straightHours = (straightHours ?: 0.0) + row.hours
+                    matchedLines.add("Regular Hours: ${"%.2f".format(row.hours)}h")
+                }
+                if (row.currentPay != null) {
+                    regularPayAmount = (regularPayAmount ?: 0.0) + row.currentPay
                 }
                 continue
             }
-            if (isOvertimeRateLine(lower)) {
-                if (overtimeRate == null) {
-                    extractHourlyRate(line, nextLine)?.let { rate ->
-                        overtimeRate = rate
-                        matchedLines.add("Overtime Rate: $${"%.2f".format(rate)}/hr")
-                    }
+            if (isOvertimeRateLine(lower, currentSection)) {
+                val row = extractEarningsRow(
+                    line = line,
+                    nextLine = nextLine,
+                    knownRate = overtimeRate,
+                    rateBeforeHours = earningsRateBeforeHours
+                )
+                if (overtimeRate == null && row.rate != null) {
+                    overtimeRate = row.rate
+                    matchedLines.add("Overtime Rate: $${"%.2f".format(row.rate)}/hr")
                 }
-                if (overtimePayAmount == null) {
-                    overtimePayAmount = extractEarningsTotal(line, nextLine)
+                if (row.hours != null) {
+                    overtimeHours = (overtimeHours ?: 0.0) + row.hours
+                    matchedLines.add("Overtime Hours: ${"%.2f".format(row.hours)}h")
+                }
+                if (row.currentPay != null) {
+                    overtimePayAmount = (overtimePayAmount ?: 0.0) + row.currentPay
                 }
                 continue
             }
@@ -502,6 +591,23 @@ object PaystubParser {
             otherDeductions.toList()
         }
 
+        // Fallback hours inference when explicit hours token wasn't parsed but pay & hourly rate exist
+        if (straightHours == null && regularPayAmount != null && regularRate != null && regularRate > 0.0) {
+            val inferred = round2(regularPayAmount / regularRate)
+            if (inferred in 0.25..168.0) {
+                straightHours = inferred
+            }
+        }
+        if (overtimeHours == null && overtimePayAmount != null && overtimeRate != null && overtimeRate > 0.0) {
+            val inferred = round2(overtimePayAmount / overtimeRate)
+            if (inferred in 0.25..168.0) {
+                overtimeHours = inferred
+            }
+        }
+
+        val finalStraightHours = straightHours?.let { round2(it) }?.takeIf { it > 0.0 }
+        val finalOvertimeHours = overtimeHours?.let { round2(it) }?.takeIf { it > 0.0 }
+
         val detected401kType = when {
             traditional401k != null && roth401k != null -> Contribution401kType.SPLIT
             roth401k != null -> Contribution401kType.ROTH
@@ -532,7 +638,12 @@ object PaystubParser {
             detectedNyLocalType = detectedNyLocalType,
             detectedFica = socialSecurity != null || medicare != null,
             detectedNyStatutory = nyPfl != null || nySdi != null,
-            matchedLines = matchedLines
+            matchedLines = matchedLines,
+            payPeriodStartDateIso = parsedDates.periodStartIso,
+            payPeriodEndDateIso = parsedDates.periodEndIso,
+            payDateIso = parsedDates.payDateIso,
+            straightHours = finalStraightHours,
+            overtimeHours = finalOvertimeHours
         )
 
         return base.withGrossPay(finalGross, inferred = grossInferred)
@@ -638,7 +749,12 @@ object PaystubParser {
             lower.contains("ytd only") ||
             lower.contains("pay date") ||
             lower.contains("check date") ||
+            lower.contains("advice date") ||
+            lower.contains("issue date") ||
             lower.contains("pay period") ||
+            lower.contains("period beginning") ||
+            lower.contains("period ending") ||
+            lower.contains("week ending") ||
             lower.contains("check #") ||
             lower.contains("check no") ||
             lower.contains("check number") ||
@@ -754,15 +870,31 @@ object PaystubParser {
             lower.contains("direct deposit")
     }
 
-    private fun isRegularRateLine(lower: String): Boolean {
+    private fun isRegularRateLine(lower: String, section: Section): Boolean {
         if (lower.contains("overtime") || Regex("""\bot\b""").containsMatchIn(lower)) return false
-        return (lower.contains("regular") || lower.contains("straight") || lower.startsWith("reg ") || lower.startsWith("reg.")) &&
-            (RATE_KEYWORD_REGEX.containsMatchIn(lower) || extractMoneyValues(lower).size >= 2)
+        if (lower.contains("deduct") || lower.contains("tax") || lower.startsWith("total ")) return false
+        val matchesLabel = lower.contains("regular") ||
+            lower.contains("straight") ||
+            lower.startsWith("reg ") ||
+            lower.startsWith("reg.") ||
+            lower == "reg"
+        if (!matchesLabel) return false
+        return RATE_KEYWORD_REGEX.containsMatchIn(lower) ||
+            EXPLICIT_HOURS_REGEX.containsMatchIn(lower) ||
+            extractTabularNumbers(lower).size >= 2 ||
+            (section == Section.EARNINGS && extractTabularNumbers(lower).isNotEmpty())
     }
 
-    private fun isOvertimeRateLine(lower: String): Boolean {
-        return (lower.contains("overtime") || Regex("""\bot\b""").containsMatchIn(lower) || lower.startsWith("o/t")) &&
-            (RATE_KEYWORD_REGEX.containsMatchIn(lower) || extractMoneyValues(lower).size >= 2)
+    private fun isOvertimeRateLine(lower: String, section: Section): Boolean {
+        if (lower.contains("deduct") || lower.contains("tax") || lower.startsWith("total ")) return false
+        val matchesLabel = lower.contains("overtime") ||
+            Regex("""\bot\b""").containsMatchIn(lower) ||
+            lower.startsWith("o/t")
+        if (!matchesLabel) return false
+        return RATE_KEYWORD_REGEX.containsMatchIn(lower) ||
+            EXPLICIT_HOURS_REGEX.containsMatchIn(lower) ||
+            extractTabularNumbers(lower).size >= 2 ||
+            (section == Section.EARNINGS && extractTabularNumbers(lower).isNotEmpty())
     }
 
     private fun isRoth401kLine(lower: String): Boolean {
@@ -985,44 +1117,358 @@ object PaystubParser {
         return candidates.first()
     }
 
-    private fun extractHourlyRate(line: String, nextLine: String?): Double? {
-        val explicitRate = Regex("""(?i)(?:rate[:\s]*\$?\s*(\d{1,3}\.\d{2})|\$?\s*(\d{1,3}\.\d{2})\s*/\s*hr)""")
+    private fun parsePaystubDates(rawLines: List<String>): ParsedDates {
+        var periodStart: String? = null
+        var periodEnd: String? = null
+        var payDate: String? = null
+
+        for (i in rawLines.indices) {
+            val line = rawLines[i]
+            val lower = line.lowercase()
+            val nextLine = rawLines.getOrNull(i + 1)
+            val datesOnLine = findDatesInLine(line)
+
+            var payDateTokenRange: IntRange? = null
+
+            // 1. Pay Date / Check Date / Advice Date / Issue Date (keep strictly separate from Period End)
+            val payDateLabelMatch = PAY_DATE_LABEL_REGEX.find(line)
+            if (payDateLabelMatch != null) {
+                val afterLabel = datesOnLine.firstOrNull { it.range.first >= payDateLabelMatch.range.last }
+                if (afterLabel != null) {
+                    if (payDate == null) payDate = afterLabel.iso
+                    payDateTokenRange = payDateLabelMatch.range.first..afterLabel.range.last
+                } else if (payDate == null && nextLine != null &&
+                    !PERIOD_START_LABEL_REGEX.containsMatchIn(nextLine) &&
+                    !PERIOD_END_LABEL_REGEX.containsMatchIn(nextLine)
+                ) {
+                    val nextDates = findDatesInLine(nextLine)
+                    if (nextDates.size == 1) {
+                        payDate = nextDates.first().iso
+                    }
+                }
+            }
+
+            // Exclude any date that belonged to a Pay Date segment on this same line
+            val periodDates = if (payDateTokenRange != null) {
+                datesOnLine.filter { d -> d.range.first !in payDateTokenRange }
+            } else {
+                datesOnLine
+            }
+
+            // 2. Date range on a single line (e.g., "Pay Period: 12/10/2026 - 12/16/2026", "From 12/10/26 thru 12/16/26")
+            val isExcludedContext = lower.contains("hire") || lower.contains("birth") || lower.contains("dob")
+            if (!isExcludedContext && periodStart == null && periodEnd == null && periodDates.size >= 2) {
+                for (idx in 0 until periodDates.lastIndex) {
+                    val d1 = periodDates[idx]
+                    val d2 = periodDates[idx + 1]
+                    val between = line.substring(d1.range.last + 1, d2.range.first)
+                    if (RANGE_CONNECTOR_REGEX.matches(between)) {
+                        periodStart = d1.iso
+                        periodEnd = d2.iso
+                        break
+                    }
+                }
+            }
+
+            // 3. Separate Period Beginning / Start line (may share line with Period Ending, or date on next line)
+            val startLabelMatch = PERIOD_START_LABEL_REGEX.find(line)
+            val endLabelMatch = PERIOD_END_LABEL_REGEX.find(line)
+
+            if (startLabelMatch != null && periodStart == null) {
+                val upperBound = if (endLabelMatch != null && endLabelMatch.range.first > startLabelMatch.range.last) {
+                    endLabelMatch.range.first
+                } else {
+                    line.length
+                }
+                val startDate = periodDates.firstOrNull {
+                    it.range.first >= startLabelMatch.range.last && it.range.last < upperBound
+                }
+                if (startDate != null) {
+                    periodStart = startDate.iso
+                } else if (endLabelMatch == null && nextLine != null &&
+                    !PAY_DATE_LABEL_REGEX.containsMatchIn(nextLine) &&
+                    !PERIOD_END_LABEL_REGEX.containsMatchIn(nextLine)
+                ) {
+                    findDatesInLine(nextLine).firstOrNull()?.let { periodStart = it.iso }
+                }
+            }
+
+            // 4. Separate Period Ending / Week Ending / W/E / P/E line (including date on next line)
+            if (endLabelMatch != null && periodEnd == null) {
+                val endDate = periodDates.firstOrNull { it.range.first >= endLabelMatch.range.last }
+                if (endDate != null) {
+                    periodEnd = endDate.iso
+                } else if (startLabelMatch == null && nextLine != null &&
+                    !PAY_DATE_LABEL_REGEX.containsMatchIn(nextLine) &&
+                    !PERIOD_START_LABEL_REGEX.containsMatchIn(nextLine)
+                ) {
+                    findDatesInLine(nextLine).firstOrNull()?.let { periodEnd = it.iso }
+                }
+            }
+
+            // 5. Fallback: "Pay Period:" on this line with range on next line (or two unjoined dates on this line)
+            if (!isExcludedContext && periodStart == null && periodEnd == null && PERIOD_RANGE_LABEL_REGEX.containsMatchIn(line)) {
+                if (periodDates.size >= 2) {
+                    periodStart = periodDates[0].iso
+                    periodEnd = periodDates[1].iso
+                } else if (periodDates.isEmpty() && nextLine != null && !PAY_DATE_LABEL_REGEX.containsMatchIn(nextLine)) {
+                    val nextDates = findDatesInLine(nextLine)
+                    if (nextDates.size >= 2) {
+                        val between = nextLine.substring(nextDates[0].range.last + 1, nextDates[1].range.first)
+                        if (RANGE_CONNECTOR_REGEX.matches(between)) {
+                            periodStart = nextDates[0].iso
+                            periodEnd = nextDates[1].iso
+                        }
+                    }
+                }
+            }
+        }
+
+        // Validate and swap if start > end
+        if (periodStart != null && periodEnd != null) {
+            val s = runCatching { LocalDate.parse(periodStart) }.getOrNull()
+            val e = runCatching { LocalDate.parse(periodEnd) }.getOrNull()
+            if (s != null && e != null && s.isAfter(e)) {
+                val tmp = periodStart
+                periodStart = periodEnd
+                periodEnd = tmp
+            }
+        }
+
+        return ParsedDates(
+            periodStartIso = periodStart,
+            periodEndIso = periodEnd,
+            payDateIso = payDate
+        )
+    }
+
+    private fun findDatesInLine(line: String): List<FoundDate> {
+        val rawMatches = mutableListOf<FoundDate>()
+
+        ISO_DATE_REGEX.findAll(line).forEach { m ->
+            val year = m.groupValues[1].toIntOrNull() ?: return@forEach
+            val month = m.groupValues[2].toIntOrNull() ?: return@forEach
+            val day = m.groupValues[3].toIntOrNull() ?: return@forEach
+            toValidIsoDate(year, month, day)?.let { rawMatches.add(FoundDate(it, m.range)) }
+        }
+
+        MONTH_FIRST_DATE_REGEX.findAll(line).forEach { m ->
+            val month = MONTH_NAMES[m.groupValues[1].lowercase()] ?: return@forEach
+            val day = m.groupValues[2].toIntOrNull() ?: return@forEach
+            val year = m.groupValues[3].toIntOrNull() ?: return@forEach
+            toValidIsoDate(year, month, day)?.let { rawMatches.add(FoundDate(it, m.range)) }
+        }
+
+        DAY_FIRST_DATE_REGEX.findAll(line).forEach { m ->
+            val day = m.groupValues[1].toIntOrNull() ?: return@forEach
+            val month = MONTH_NAMES[m.groupValues[2].lowercase()] ?: return@forEach
+            val year = m.groupValues[3].toIntOrNull() ?: return@forEach
+            toValidIsoDate(year, month, day)?.let { rawMatches.add(FoundDate(it, m.range)) }
+        }
+
+        US_DATE_REGEX.findAll(line).forEach { m ->
+            val month = m.groupValues[1].toIntOrNull() ?: return@forEach
+            val day = m.groupValues[2].toIntOrNull() ?: return@forEach
+            val year = m.groupValues[3].toIntOrNull() ?: return@forEach
+            toValidIsoDate(year, month, day)?.let { rawMatches.add(FoundDate(it, m.range)) }
+        }
+
+        // Deduplicate overlapping date matches, keeping earliest & longest
+        val sorted = rawMatches.sortedWith(
+            compareBy<FoundDate> { it.range.first }.thenByDescending { it.range.last - it.range.first }
+        )
+        val result = mutableListOf<FoundDate>()
+        for (item in sorted) {
+            if (result.none { existing -> item.range.first <= existing.range.last && item.range.last >= existing.range.first }) {
+                result.add(item)
+            }
+        }
+        return result
+    }
+
+    private fun toValidIsoDate(rawYear: Int, month: Int, day: Int): String? {
+        val fullYear = if (rawYear in 0..99) {
+            if (rawYear <= 69) 2000 + rawYear else 1900 + rawYear
+        } else {
+            rawYear
+        }
+        if (fullYear !in 2000..2100 || month !in 1..12 || day !in 1..31) return null
+        return runCatching { LocalDate.of(fullYear, month, day).toString() }.getOrNull()
+    }
+
+    private data class TabularToken(val value: Double, val hasDollarSign: Boolean)
+
+    private fun extractEarningsRow(
+        line: String,
+        nextLine: String?,
+        knownRate: Double?,
+        rateBeforeHours: Boolean
+    ): EarningsRowExtraction {
+        // 1. Explicit hourly rate (e.g., "Rate: $42.00" or "$42.00/hr")
+        var rate: Double? = null
+        val explicitRate = Regex("""(?i)(?:rate[:\s]*\$?\s*(\d{1,3}(?:\.\d{1,2})?)|\$?\s*(\d{1,3}(?:\.\d{1,2})?)\s*/\s*hr\b)""")
             .find(line)
         if (explicitRate != null) {
             val raw = explicitRate.groupValues.drop(1).firstOrNull { it.isNotEmpty() }
-            raw?.toDoubleOrNull()?.let { if (it in 5.0..500.0) return it }
+            raw?.toDoubleOrNull()?.let { if (it in 5.0..500.0) rate = it }
         }
 
-        val values = extractMoneyValues(line).ifEmpty {
-            if (nextLine != null && !containsAlphaKeyword(nextLine)) extractMoneyValues(nextLine) else emptyList()
-        }
-        if (values.size >= 3) {
-            val hours = values[0]
-            val rate = values[1]
-            val total = values[2]
-            if (hours > 0 && rate in 5.0..500.0 && abs(hours * rate - total) <= 1.0) {
-                return rate
-            }
-            if (values[0] in 5.0..500.0 && values[1] > 0 && abs(values[0] * values[1] - total) <= 1.0) {
-                return values[0]
+        // 2. Explicit hours token (e.g., "35.0 hrs", "35.00 hr", "35h"), ignoring anything after "ytd"
+        var hours: Double? = null
+        val ytdIndex = line.lowercase().indexOf("ytd")
+        val lineBeforeYtd = if (ytdIndex >= 0) line.substring(0, ytdIndex) else line
+        val explicitHours = EXPLICIT_HOURS_REGEX.find(lineBeforeYtd)
+        if (explicitHours != null) {
+            explicitHours.groupValues[1].toDoubleOrNull()?.let { h ->
+                if (h in 0.01..168.0) hours = h
             }
         }
-        return null
+
+        // 3. Tabular numbers on this line (or nextLine if this line had only the label)
+        val tokensOnLine = extractTabularTokens(line)
+        val tokens = if (tokensOnLine.isNotEmpty()) {
+            tokensOnLine
+        } else if (nextLine != null && !containsAlphaKeyword(nextLine)) {
+            extractTabularTokens(nextLine)
+        } else {
+            emptyList()
+        }
+
+        var currentPay: Double? = null
+
+        // If explicit hours & explicit rate are both present, locate matching currentPay or compute it
+        val explicitH = hours
+        val explicitR = rate
+        if (explicitH != null && explicitR != null) {
+            val expectedPay = explicitH * explicitR
+            currentPay = tokens.firstOrNull { t ->
+                t.value > 0.0 && abs(t.value - expectedPay) <= maxOf(1.5, expectedPay * 0.02)
+            }?.value ?: round2(expectedPay)
+            return EarningsRowExtraction(hours = explicitH, rate = explicitR, currentPay = currentPay)
+        }
+
+        // Check tabular triplet (hours * rate ≈ currentPay), scanning leftmost currentPay column first
+        // so YTD columns (YTD hours / YTD earnings) are never misread as current hours!
+        if (tokens.size >= 3) {
+            val values = tokens.map { it.value }
+            var matchedTriplet = false
+
+            // Fast path: standard [0]=hours/rate, [1]=rate/hours, [2]=currentPay
+            val v0 = values[0]
+            val v1 = values[1]
+            val v2 = values[2]
+            if (v2 > 0.0 && abs(v0 * v1 - v2) <= maxOf(1.5, v2 * 0.01)) {
+                val preferRateFirst = rateBeforeHours ||
+                    (tokens[0].hasDollarSign && !tokens[1].hasDollarSign) ||
+                    (knownRate != null && abs(v0 - knownRate) <= 0.05 && abs(v1 - knownRate) > 0.05) ||
+                    (v0 !in 0.01..168.0 && v1 in 0.01..168.0)
+                val (candHours, candRate) = if (preferRateFirst) v1 to v0 else v0 to v1
+                if (candHours in 0.01..168.0 && candRate in 5.0..500.0) {
+                    if (hours == null) hours = candHours
+                    if (rate == null) rate = candRate
+                    currentPay = v2
+                    matchedTriplet = true
+                }
+            }
+
+            // General search for layouts with extra columns (e.g., Current Hours, YTD Hours, Rate, Current Pay, YTD Pay)
+            if (!matchedTriplet) {
+                outer@ for (k in 2 until values.size) {
+                    val total = values[k]
+                    if (total <= 0.0) continue
+                    for (i in 0 until k) {
+                        for (j in i + 1 until k) {
+                            val a = values[i]
+                            val b = values[j]
+                            if (abs(a * b - total) <= maxOf(1.5, total * 0.01)) {
+                                val preferRateFirst = rateBeforeHours ||
+                                    (tokens[i].hasDollarSign && !tokens[j].hasDollarSign) ||
+                                    (knownRate != null && abs(a - knownRate) <= 0.05 && abs(b - knownRate) > 0.05) ||
+                                    (a !in 0.01..168.0 && b in 0.01..168.0)
+                                val (candHours, candRate) = if (preferRateFirst) b to a else a to b
+                                if (candHours in 0.01..168.0 && candRate in 5.0..500.0) {
+                                    if (hours == null) hours = candHours
+                                    if (rate == null) rate = candRate
+                                    currentPay = total
+                                    matchedTriplet = true
+                                    break@outer
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // If explicit hours were found without explicit rate, try extracting currentPay from remaining tokens
+        val resolvedHours = hours
+        if (resolvedHours != null && currentPay == null) {
+            val effectiveRate = rate ?: knownRate
+            if (effectiveRate != null) {
+                val expectedPay = resolvedHours * effectiveRate
+                currentPay = tokens.firstOrNull { abs(it.value - expectedPay) <= maxOf(1.5, expectedPay * 0.02) }?.value
+                    ?: round2(expectedPay)
+            } else {
+                val otherTokens = tokens.filter { abs(it.value - resolvedHours) > 0.001 }
+                val firstMoney = otherTokens.firstOrNull { it.value > 0.0 }
+                if (firstMoney != null) {
+                    currentPay = firstMoney.value
+                }
+            }
+        }
+
+        // If explicit rate was found without hours, pick currentPay so end-of-parse can infer hours = currentPay / rate
+        val resolvedRate = rate
+        if (resolvedRate != null && currentPay == null) {
+            val otherTokens = tokens.filter { abs(it.value - resolvedRate) > 0.001 }
+            val matchingCurrent = otherTokens.firstOrNull { t ->
+                val impliedHours = t.value / resolvedRate
+                impliedHours in 0.25..168.0
+            } ?: otherTokens.firstOrNull()
+            if (matchingCurrent != null) {
+                currentPay = matchingCurrent.value
+            }
+        }
+
+        // 2-column row with known rate (e.g., [hours, currentPay]) or dollar-marked currentPay
+        if (hours == null && currentPay == null && tokens.size >= 2) {
+            val v0 = tokens[0]
+            val v1 = tokens[1]
+            if (knownRate != null && v0.value in 0.01..168.0 && abs(v0.value * knownRate - v1.value) <= maxOf(1.5, v1.value * 0.01)) {
+                hours = v0.value
+                currentPay = v1.value
+            } else if (!v0.hasDollarSign && v1.hasDollarSign && v0.value in 0.25..168.0 && (v1.value / v0.value) in 5.0..500.0) {
+                hours = v0.value
+                currentPay = v1.value
+            } else {
+                // Likely [CurrentPay, YTDPay] -> treat first value as currentPay (never confuse with hours!)
+                currentPay = v0.value
+            }
+        } else if (hours == null && currentPay == null && tokens.size == 1 && rate == null) {
+            currentPay = tokens[0].value
+        }
+
+        return EarningsRowExtraction(hours = hours, rate = rate, currentPay = currentPay)
     }
 
-    private fun extractEarningsTotal(line: String, nextLine: String?): Double? {
-        val values = extractMoneyValues(line).ifEmpty {
-            if (nextLine != null && !containsAlphaKeyword(nextLine)) extractMoneyValues(nextLine) else emptyList()
-        }
-        if (values.size >= 3) {
-            // [hours, rate, currentTotal, (optional YTD)]
-            val candidate = values[2]
-            if (candidate > 0.0 && abs(values[0] * values[1] - candidate) <= 1.5) {
-                return candidate
-            }
-        }
-        return null
+    private fun extractTabularTokens(text: String): List<TabularToken> {
+        val sanitized = text
+            .replace(Regex("""(?i)401\s*\(?k\)?"""), " ")
+            .replace(Regex("""(?i)\b\d+(?:\.\d+)?x\b"""), " ")
+        return TABULAR_NUMBER_REGEX.findAll(sanitized).mapNotNull { match ->
+            val raw = match.value
+            val hasDollar = raw.contains("$")
+            val cleaned = raw
+                .replace("$", "")
+                .replace(",", "")
+                .replace(" ", "")
+                .trim()
+            cleaned.toDoubleOrNull()?.let { TabularToken(abs(it), hasDollar) }
+        }.toList()
     }
+
+    private fun extractTabularNumbers(text: String): List<Double> =
+        extractTabularTokens(text).map { it.value }
 
     private fun extractMoneyValues(text: String): List<Double> {
         val sanitized = text.replace(Regex("""(?i)401\s*\(?k\)?"""), " ")
@@ -1044,6 +1490,8 @@ object PaystubParser {
         return letters >= 4
     }
 
+    private fun round2(value: Double): Double = (value * 100.0).roundToInt() / 100.0
+
     private fun formatLineMatch(line: String, amount: Double): String {
         val compact = line.take(36)
         return "$${"%.2f".format(amount)} (\"$compact\")"
@@ -1051,7 +1499,7 @@ object PaystubParser {
 
     val SAMPLE_PAYSTUB_TEXT = """
 METRO NY CONTRACTORS INC. - WEEKLY PAYSTUB
-Pay Period: 12/10/2026 - 12/16/2026
+Pay Period: 12/10/2026 - 12/16/2026   Pay Date: 12/18/2026
 
 EARNINGS          HOURS     RATE      CURRENT       YTD
 Regular           35.00    42.00     1,470.00   70,560.00

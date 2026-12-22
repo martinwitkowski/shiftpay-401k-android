@@ -1,12 +1,8 @@
 package com.shiftpay.timetracker.ui.screens
 
-import android.Manifest
-import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -24,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,13 +30,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachMoney
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -49,11 +50,11 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -62,7 +63,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -77,12 +81,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,13 +99,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.shiftpay.timetracker.data.AndroidBackupManager
 import com.shiftpay.timetracker.domain.DetectedCustomTax
 import com.shiftpay.timetracker.domain.DetectedOtherDeduction
 import com.shiftpay.timetracker.domain.ParsedPaystubResult
+import com.shiftpay.timetracker.domain.PayCalculator
 import com.shiftpay.timetracker.domain.PaystubParser
+import com.shiftpay.timetracker.domain.PaystubReconciler
+import com.shiftpay.timetracker.domain.PeriodMatchSource
+import com.shiftpay.timetracker.domain.ReconciliationFixOptions
+import com.shiftpay.timetracker.domain.ReconciliationItem
+import com.shiftpay.timetracker.domain.ReconciliationStatus
+import com.shiftpay.timetracker.domain.ReconciliationUnit
 import com.shiftpay.timetracker.model.Contribution401kType
 import com.shiftpay.timetracker.model.CustomDeduction
 import com.shiftpay.timetracker.model.CustomTax
@@ -114,13 +125,15 @@ import com.shiftpay.timetracker.model.PayrollPeriodSettings
 import com.shiftpay.timetracker.model.RecurringShiftSettings
 import com.shiftpay.timetracker.model.ReminderSettings
 import com.shiftpay.timetracker.model.TaxCalculationMode
-import com.shiftpay.timetracker.scanner.CheckTextRecognizer
+import com.shiftpay.timetracker.model.TimeEntry
 import com.shiftpay.timetracker.ui.Formatters
 import com.shiftpay.timetracker.ui.ShiftPayUiState
 import com.shiftpay.timetracker.ui.components.PayrollSettingsDialog
 import com.shiftpay.timetracker.ui.components.RecurringShiftSettingsDialog
 import com.shiftpay.timetracker.ui.components.ReminderSettingsDialog
 import com.shiftpay.timetracker.ui.components.formatDaysSummary
+import com.shiftpay.timetracker.ui.theme.DeductionRoseTintDark
+import com.shiftpay.timetracker.ui.theme.DeductionRoseTintLight
 import com.shiftpay.timetracker.ui.theme.HeroCobaltEnd
 import com.shiftpay.timetracker.ui.theme.HeroEmeraldStart
 import com.shiftpay.timetracker.ui.theme.HeroTealMid
@@ -128,10 +141,14 @@ import com.shiftpay.timetracker.ui.theme.IndigoTintDark
 import com.shiftpay.timetracker.ui.theme.IndigoTintLight
 import com.shiftpay.timetracker.ui.theme.LocationBlue
 import com.shiftpay.timetracker.ui.theme.LocationBlueDark
+import com.shiftpay.timetracker.ui.theme.NegativeRed
+import com.shiftpay.timetracker.ui.theme.NegativeRedDark
 import com.shiftpay.timetracker.ui.theme.OvertimeAmber
 import com.shiftpay.timetracker.ui.theme.OvertimeAmberDark
 import com.shiftpay.timetracker.ui.theme.OvertimeTintDark
 import com.shiftpay.timetracker.ui.theme.OvertimeTintLight
+import com.shiftpay.timetracker.ui.theme.PositiveGreen
+import com.shiftpay.timetracker.ui.theme.PositiveGreenDark
 import com.shiftpay.timetracker.ui.theme.RothPurple
 import com.shiftpay.timetracker.ui.theme.RothPurpleDark
 import com.shiftpay.timetracker.ui.theme.SkyTintDark
@@ -140,8 +157,8 @@ import com.shiftpay.timetracker.ui.theme.TaxIndigo
 import com.shiftpay.timetracker.ui.theme.TaxIndigoDark
 import com.shiftpay.timetracker.ui.theme.VioletTintDark
 import com.shiftpay.timetracker.ui.theme.VioletTintLight
-import kotlinx.coroutines.launch
-import java.io.File
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlin.math.abs
 import kotlin.math.round
 
@@ -159,20 +176,9 @@ fun DeductionsTab(
     onFillRecurringForPayroll: () -> Unit,
     onUpdateReminderSettings: ((ReminderSettings) -> ReminderSettings) -> Unit,
     onSendTestReminder: () -> Unit,
-    onScanStarted: () -> Unit,
-    onScannedTextReady: (String) -> Unit,
-    onScanFailed: (String) -> Unit,
-    onUpdateScannedGross: (Double?) -> Unit,
-    onDismissScanResult: () -> Unit,
-    onApplyScanResult: (
-        ParsedPaystubResult,
-        Boolean,
-        Boolean,
-        Boolean,
-        Boolean,
-        List<DetectedCustomTax>,
-        List<DetectedOtherDeduction>
-    ) -> Unit,
+    onLaunchCameraScan: () -> Unit,
+    onLaunchGalleryScan: () -> Unit,
+    onOpenPasteScanDialog: () -> Unit,
     onToggleAutoBackupOnChange: (Boolean) -> Unit,
     onToggleDailyBackup: (Boolean) -> Unit,
     onLinkBackupFile: (Uri) -> Unit,
@@ -182,14 +188,12 @@ fun DeductionsTab(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val settings = uiState.paySettings
     val payroll = uiState.payrollPeriodSettings
     val recurring = uiState.recurringShiftSettings
     val reminder = uiState.reminderSettings
     val backup = uiState.backupSettings
 
-    var showPasteDialog by remember { mutableStateOf(false) }
     var showCustomTaxDialog by remember { mutableStateOf(false) }
     var editingCustomTax by remember { mutableStateOf<CustomTax?>(null) }
     var showDeductionDialog by remember { mutableStateOf(false) }
@@ -197,7 +201,6 @@ fun DeductionsTab(
     var showPayrollDialog by remember { mutableStateOf(false) }
     var showRecurringDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
     // Collapsible sections so Settings stays clean & easy to navigate
     var expandRates by remember { mutableStateOf(false) }
@@ -214,39 +217,6 @@ fun DeductionsTab(
     val importCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) onImportCsvBackup(uri) }
-
-    fun scanImageUri(uri: Uri) {
-        onScanStarted()
-        scope.launch {
-            runCatching { CheckTextRecognizer.recognizeTextFromUri(context, uri) }
-                .onSuccess { text -> onScannedTextReady(text) }
-                .onFailure { err -> onScanFailed(err.localizedMessage ?: "Failed to read check image.") }
-        }
-    }
-
-    val takePictureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        val uri = pendingCameraUri
-        if (success && uri != null) scanImageUri(uri)
-    }
-
-    fun launchCamera() {
-        val uri = createTempScanUri(context)
-        pendingCameraUri = uri
-        takePictureLauncher.launch(uri)
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) launchCamera()
-        else onScanFailed("Camera permission is needed to take a photo of your check. You can still pick from Gallery or paste text.")
-    }
-
-    val galleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri -> if (uri != null) scanImageUri(uri) }
 
     var regRateText by remember { mutableStateOf(Formatters.decimalInput(settings.regularHourlyRate)) }
     var otMultText by remember { mutableStateOf(Formatters.decimalInput(settings.overtimeMultiplier)) }
@@ -375,13 +345,7 @@ fun DeductionsTab(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
-                                onClick = {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.CAMERA
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) launchCamera() else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                },
+                                onClick = onLaunchCameraScan,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = Color.White,
                                     contentColor = HeroEmeraldStart
@@ -395,11 +359,7 @@ fun DeductionsTab(
                                 Text("Camera", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                             OutlinedButton(
-                                onClick = {
-                                    galleryLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
+                                onClick = onLaunchGalleryScan,
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     containerColor = Color.White.copy(alpha = 0.14f),
                                     contentColor = Color.White
@@ -418,7 +378,7 @@ fun DeductionsTab(
                         Spacer(Modifier.height(6.dp))
 
                         TextButton(
-                            onClick = { showPasteDialog = true },
+                            onClick = onOpenPasteScanDialog,
                             colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1424,35 +1384,6 @@ fun DeductionsTab(
             }
         )
     }
-
-    if (showPasteDialog) {
-        PastePaystubDialog(
-            onDismiss = { showPasteDialog = false },
-            onParse = { text ->
-                showPasteDialog = false
-                onScannedTextReady(text)
-            }
-        )
-    }
-
-    uiState.scannedPaystub?.let { parsed ->
-        PaystubReviewDialog(
-            result = parsed,
-            onGrossChanged = onUpdateScannedGross,
-            onDismiss = onDismissScanResult,
-            onApply = { applyRates, useProgressive, usePercentages, includeGap, reviewedTaxes, reviewedDeds ->
-                onApplyScanResult(
-                    parsed,
-                    applyRates,
-                    useProgressive,
-                    usePercentages,
-                    includeGap,
-                    reviewedTaxes,
-                    reviewedDeds
-                )
-            }
-        )
-    }
 }
 
 @Composable
@@ -1888,7 +1819,76 @@ private fun TaxInputRow(
 }
 
 @Composable
-private fun PastePaystubDialog(
+internal fun ScanCheckSourceDialog(
+    onDismiss: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onPickGallery: () -> Unit,
+    onPasteText: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                Icons.Default.DocumentScanner,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = { Text("Scan & Match Paystub", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Scan a paycheck photo or paste digital stub text to match your pay period dates, compare logged hours, and sync all taxes & deductions.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onTakePhoto()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Take Photo (Camera)", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onPickGallery()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Choose from Gallery", fontWeight = FontWeight.SemiBold)
+                }
+                FilledTonalButton(
+                    onClick = {
+                        onDismiss()
+                        onPasteText()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Paste Stub / Try NY Sample", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+internal fun PastePaystubDialog(
     onDismiss: () -> Unit,
     onParse: (String) -> Unit
 ) {
@@ -1900,14 +1900,14 @@ private fun PastePaystubDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Paste text copied from a digital paycheck/PDF, or load a NY union sample paystub to test full automatic detection.",
+                    text = "Paste text copied from a digital paycheck/PDF, or load a NY union sample paystub to test period matching & discrepancy reconciliation.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    placeholder = { Text("Gross Pay 1,848.00\nFederal Income Tax -225.80\nNY State Tax -84.10\nUnion Dues -46.20") },
+                    placeholder = { Text("Pay Period: 12/10/2026 - 12/16/2026\nRegular 35.00 42.00 1,470.00\nGross Pay 1,848.00\nFederal Income Tax -225.80") },
                     minLines = 6,
                     maxLines = 10,
                     modifier = Modifier.fillMaxWidth()
@@ -1920,7 +1920,7 @@ private fun PastePaystubDialog(
         },
         confirmButton = {
             TextButton(enabled = text.isNotBlank(), onClick = { onParse(text) }) {
-                Text("Calculate Deductions", fontWeight = FontWeight.Bold)
+                Text("Analyze & Reconcile", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -1929,31 +1929,61 @@ private fun PastePaystubDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun PaystubReviewDialog(
+internal fun PaystubReviewDialog(
     result: ParsedPaystubResult,
+    allEntries: List<TimeEntry>,
+    currentPaySettings: PaySettings,
+    payrollPeriodSettings: PayrollPeriodSettings,
     onGrossChanged: (Double?) -> Unit,
     onDismiss: () -> Unit,
-    onApply: (
-        applyHourlyRates: Boolean,
-        useProgressiveBrackets: Boolean,
-        usePercentages: Boolean,
-        includeGap: Boolean,
-        reviewedCustomTaxes: List<DetectedCustomTax>,
-        reviewedCustomDeductions: List<DetectedOtherDeduction>
+    onApplyReconciled: (
+        nextPaySettings: PaySettings,
+        updatedEntries: List<TimeEntry>,
+        addedEntry: TimeEntry?,
+        summaryMessage: String
     ) -> Unit
 ) {
+    val darkTheme = isSystemInDarkTheme()
+    val positiveColor = if (darkTheme) PositiveGreenDark else PositiveGreen
+    val negativeColor = if (darkTheme) NegativeRedDark else NegativeRed
+    val amberAccent = if (darkTheme) OvertimeAmberDark else OvertimeAmber
+    val amberTint = if (darkTheme) OvertimeTintDark else OvertimeTintLight
+    val roseTint = if (darkTheme) DeductionRoseTintDark else DeductionRoseTintLight
+    val skyTint = if (darkTheme) SkyTintDark else SkyTintLight
+    val skyAccent = if (darkTheme) LocationBlueDark else LocationBlue
+
+    // Period date override states
+    var overrideStartIso by remember(result.rawText) { mutableStateOf<String?>(null) }
+    var overrideEndIso by remember(result.rawText) { mutableStateOf<String?>(null) }
+    var showStartDatePicker by remember { mutableStateOf(false) }
+    var showEndDatePicker by remember { mutableStateOf(false) }
+
+    // Editable Gross Pay and custom tax/deduction lines
     var grossText by remember(result.rawText) {
         mutableStateOf(result.grossPay?.let { Formatters.decimalInput(it) } ?: "")
     }
     var reviewedCustomTaxes by remember(result.rawText) { mutableStateOf(result.customTaxes) }
     var reviewedCustomDeductions by remember(result.rawText) { mutableStateOf(result.otherDeductions) }
+
+    // Reconciliation fix options
     var applyRates by remember(result.rawText) {
         mutableStateOf(result.regularHourlyRate != null || result.overtimeHourlyRate != null)
     }
-    var useProgressiveBrackets by remember(result.rawText) { mutableStateOf(true) }
+    var useProgressiveBrackets by remember(result.rawText) {
+        mutableStateOf(currentPaySettings.taxCalculationMode == TaxCalculationMode.PROGRESSIVE_NY_FEDERAL)
+    }
+    var calibrateExtraWithholding by remember(result.rawText) { mutableStateOf(true) }
     var usePercentages by remember(result.rawText) { mutableStateOf(result.grossPay != null) }
     var includeGap by remember(result.rawText) { mutableStateOf(result.unaccountedDeductionAmount != null) }
+    var removeUnmatchedTaxes by remember(result.rawText) { mutableStateOf(false) }
+    var removeUnmatchedDeductions by remember(result.rawText) { mutableStateOf(false) }
+
+    // UI expand/filter states
+    var showOnlyDiscrepancies by remember(result.rawText) { mutableStateOf(true) }
+    var showShiftInlineEditor by remember(result.rawText) { mutableStateOf(false) }
+    var showDetectedLines by remember(result.rawText) { mutableStateOf(false) }
     var showRawText by remember(result.rawText) { mutableStateOf(false) }
 
     // Inline editors for adding/editing custom taxes & custom deductions directly in review
@@ -1966,263 +1996,1089 @@ private fun PaystubReviewDialog(
         if (result.grossPay != null && !usePercentages) usePercentages = true
     }
 
+    // 1. Resolve period dates & matched entries
+    val period = remember(
+        result.payPeriodStartDateIso,
+        result.payPeriodEndDateIso,
+        result.payDateIso,
+        allEntries,
+        payrollPeriodSettings,
+        overrideStartIso,
+        overrideEndIso
+    ) {
+        PaystubReconciler.resolvePaystubPeriodAndMatches(
+            parsed = result,
+            entries = allEntries,
+            payrollSettings = payrollPeriodSettings,
+            overrideStartDateIso = overrideStartIso,
+            overrideEndDateIso = overrideEndIso
+        )
+    }
+
+    // 2. Working copy of matched shifts + optional [Paystub Match] added shift (reset if period changes)
+    val periodKey = "${period.startDateIso}|${period.endDateIso}|${result.rawText.hashCode()}"
+    var workingEntries by remember(periodKey, period.matchedEntries) { mutableStateOf(period.matchedEntries) }
+    var pendingAddedEntry by remember(periodKey, period.matchedEntries) { mutableStateOf<TimeEntry?>(null) }
+    var hoursActionSummary by remember(periodKey, period.matchedEntries) { mutableStateOf<String?>(null) }
+
+    // 3. Build current App vs Paystub reconciliation report
+    val report = remember(result, period, currentPaySettings, reviewedCustomTaxes, reviewedCustomDeductions) {
+        PaystubReconciler.buildReport(
+            parsed = result,
+            period = period,
+            paySettings = currentPaySettings,
+            reviewedCustomTaxes = reviewedCustomTaxes,
+            reviewedOtherDeductions = reviewedCustomDeductions
+        )
+    }
+
+    // Target hours from paystub for interactive hours fixer
+    val targetStraightHours = result.straightHours
+    val targetOvertimeHours = result.overtimeHours
+        ?: if (result.straightHours != null && period.loggedOvertimeHours > PaystubReconciler.HOURS_TOLERANCE) 0.0 else null
+    val hasStubHours = targetStraightHours != null || targetOvertimeHours != null
+    val hoursDifferInitially = (targetStraightHours != null && abs(period.loggedStraightHours - targetStraightHours) > PaystubReconciler.HOURS_TOLERANCE) ||
+        (targetOvertimeHours != null && abs(period.loggedOvertimeHours - targetOvertimeHours) > PaystubReconciler.HOURS_TOLERANCE)
+
+    val autoHoursPlan = remember(period, targetStraightHours, targetOvertimeHours, currentPaySettings) {
+        PaystubReconciler.buildAutoMatchHoursPlan(
+            period = period,
+            targetStraightHours = targetStraightHours,
+            targetOvertimeHours = targetOvertimeHours,
+            paySettings = currentPaySettings
+        )
+    }
+
+    val effectiveNextEntries = remember(workingEntries, pendingAddedEntry) {
+        if (pendingAddedEntry != null) workingEntries + pendingAddedEntry!! else workingEntries
+    }
+
+    val fixOptions = remember(
+        applyRates,
+        useProgressiveBrackets,
+        calibrateExtraWithholding,
+        usePercentages,
+        removeUnmatchedTaxes,
+        removeUnmatchedDeductions,
+        includeGap,
+        reviewedCustomTaxes,
+        reviewedCustomDeductions
+    ) {
+        ReconciliationFixOptions(
+            applyRates = applyRates,
+            taxEngineMode = if (useProgressiveBrackets) {
+                TaxCalculationMode.PROGRESSIVE_NY_FEDERAL
+            } else {
+                TaxCalculationMode.FLAT_CUSTOM
+            },
+            calibrateExtraWithholding = calibrateExtraWithholding,
+            saveAsPercent = usePercentages,
+            removeUnmatchedAppTaxes = removeUnmatchedTaxes,
+            removeUnmatchedAppDeductions = removeUnmatchedDeductions,
+            includeGapDeduction = includeGap,
+            editedCustomTaxes = reviewedCustomTaxes,
+            editedOtherDeductions = reviewedCustomDeductions
+        )
+    }
+
+    // 4. Live "After Applying Fixes" simulation
+    val preview = remember(result, period, currentPaySettings, fixOptions, effectiveNextEntries) {
+        PaystubReconciler.simulateAfterFix(
+            parsed = result,
+            period = period,
+            currentPaySettings = currentPaySettings,
+            options = fixOptions,
+            adjustedPeriodEntries = effectiveNextEntries
+        )
+    }
+
     val gross = result.grossPay?.takeIf { it > 0.0 }
     val preTaxSum = reviewedCustomDeductions.filter { it.isPreTax }.sumOf { it.amount }
     val incomeTaxable = gross?.let { (it - (result.traditional401kAmount ?: 0.0) - preTaxSum).coerceAtLeast(1.0) }
-
-    val standardTotal = listOfNotNull(
-        result.federalTaxAmount,
-        result.stateTaxAmount,
-        result.localTaxAmount,
-        result.socialSecurityAmount,
-        result.medicareAmount,
-        result.nyPflAmount,
-        result.nySdiAmount,
-        result.unionDuesAmount,
-        result.traditional401kAmount,
-        result.roth401kAmount
-    ).sum()
-    val allTaxesAndDeductions = standardTotal +
-        reviewedCustomTaxes.sumOf { it.amount } +
-        reviewedCustomDeductions.sumOf { it.amount }
-    val estNet = gross?.let { (it - allTaxesAndDeductions).coerceAtLeast(0.0) }
-    val liveGap = if (gross != null && result.netPay != null && result.netPay > 0.0 && gross > result.netPay) {
-        val diff = (gross - result.netPay) - allTaxesAndDeductions
-        if (diff > 1.50) round(diff * 100.0) / 100.0 else null
-    } else null
+    val liveGap = remember(result, gross, reviewedCustomTaxes, reviewedCustomDeductions) {
+        PaystubReconciler.computeLiveNetGap(result, gross, reviewedCustomTaxes, reviewedCustomDeductions)
+    }
     val liveGapPercent = if (gross != null && liveGap != null) {
         round((liveGap / gross) * 10000.0) / 100.0
     } else null
 
+    val origById = remember(period.matchedEntries) { period.matchedEntries.associateBy { it.id } }
+    val changedEntries = remember(workingEntries, origById) {
+        workingEntries.filter { entry -> origById[entry.id] != entry }
+    }
+    val hasPendingHoursChanges = changedEntries.isNotEmpty() || pendingAddedEntry != null
+
     val hasAnyItems = result.hasAnyDeductions ||
         reviewedCustomTaxes.isNotEmpty() ||
-        reviewedCustomDeductions.isNotEmpty()
+        reviewedCustomDeductions.isNotEmpty() ||
+        hasPendingHoursChanges ||
+        (applyRates && (result.regularHourlyRate != null || result.overtimeHourlyRate != null))
 
-    AlertDialog(
+    val unmatchedTaxNames = remember(report.unmatchedAppCustomTaxIds, currentPaySettings.customTaxes) {
+        currentPaySettings.customTaxes.filter { it.id in report.unmatchedAppCustomTaxIds }.map { it.name }
+    }
+    val unmatchedDedNames = remember(report.unmatchedAppCustomDeductionIds, currentPaySettings.customDeductions) {
+        currentPaySettings.customDeductions.filter { it.id in report.unmatchedAppCustomDeductionIds }.map { it.name }
+    }
+
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Review Scanned Paystub") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                OutlinedTextField(
-                    value = grossText,
-                    onValueChange = { input ->
-                        grossText = input
-                        onGrossChanged(input.toDoubleOrNull())
-                    },
-                    label = { Text("Paycheck Gross Pay (used for %)") },
-                    prefix = { Text("$") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (gross == null) {
-                    Text(
-                        text = "Tip: Type your paycheck Gross Pay above to convert taxes, Union Dues & deductions to % automatically.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                } else if (result.grossPayWasInferred) {
-                    Text(
-                        text = "Gross Pay estimated from stub — adjust above if needed.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .heightIn(max = 760.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Header
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.horizontalGradient(listOf(HeroEmeraldStart, HeroTealMid, HeroCobaltEnd)))
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Reconcile Scanned Paystub",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Match pay period shifts, rates, taxes & deductions",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.88f)
+                            )
+                        }
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                        }
+                    }
                 }
 
-                // Live Reconciliation Bar: Gross - All Taxes & Deductions = Est. Net (vs Scanned Net)
-                if (gross != null && estNet != null) {
-                    val scannedNet = result.netPay
-                    val netMatches = scannedNet != null && abs(estNet - scannedNet) <= 1.50
+                // Scrollable body
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // --- 1. PAY PERIOD MATCH & DATE PICKER ---
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (netMatches) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = skyTint.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, skyAccent.copy(alpha = 0.3f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = "Gross ${Formatters.currency(gross)} − ${Formatters.currency(allTaxesAndDeductions)} = Est. Net ${Formatters.currency(estNet)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (netMatches) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.CalendarMonth,
+                                        contentDescription = null,
+                                        tint = skyAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Matched Pay Period",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = skyAccent
+                                    )
                                 }
-                            )
-                            if (scannedNet != null) {
-                                val diff = estNet - scannedNet
-                                val statusText = if (netMatches) {
-                                    "Matches scanned Net Pay (${Formatters.currency(scannedNet)})!"
+                                val sourceLabel = when (period.source) {
+                                    PeriodMatchSource.PARSED_RANGE -> "From stub"
+                                    PeriodMatchSource.INFERRED_FROM_END -> "From end date"
+                                    PeriodMatchSource.INFERRED_FROM_PAY_DATE -> "From pay date"
+                                    PeriodMatchSource.FALLBACK_CURRENT_PERIOD -> "Current payroll"
+                                    PeriodMatchSource.USER_OVERRIDE -> "Custom dates"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = skyAccent.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = sourceLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = skyAccent,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { showStartDatePicker = true },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(horizontalAlignment = Alignment.Start) {
+                                        Text(
+                                            "Start Date",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            Formatters.formatDateDisplay(period.startDateIso, short = true),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { showEndDatePicker = true },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(horizontalAlignment = Alignment.Start) {
+                                        Text(
+                                            "End Date",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            Formatters.formatDateDisplay(period.endDateIso, short = true),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val shiftSummary = if (period.matchedEntries.isEmpty()) {
+                                    "0 logged shifts in this period"
                                 } else {
-                                    "Scanned Net: ${Formatters.currency(scannedNet)} (${Formatters.signedCurrency(diff)} diff)"
+                                    "${period.matchedEntries.size} shift${if (period.matchedEntries.size == 1) "" else "s"} · " +
+                                        "${Formatters.hours(period.loggedStraightHours)} reg, ${Formatters.hours(period.loggedOvertimeHours)} OT"
                                 }
                                 Text(
-                                    text = statusText,
+                                    text = shiftSummary,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (netMatches) {
-                                        MaterialTheme.colorScheme.primary
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (result.payDateIso != null) {
+                                    Text(
+                                        text = "Pay Date: ${Formatters.formatDateDisplay(result.payDateIso, short = true)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            if (overrideStartIso != null || overrideEndIso != null) {
+                                TextButton(
+                                    onClick = {
+                                        overrideStartIso = null
+                                        overrideEndIso = null
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Reset to detected dates", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+
+                    // --- 2. GROSS PAY INPUT ---
+                    OutlinedTextField(
+                        value = grossText,
+                        onValueChange = { input ->
+                            grossText = input
+                            onGrossChanged(input.toDoubleOrNull())
+                        },
+                        label = { Text("Paycheck Gross Pay (used for %)") },
+                        prefix = { Text("$") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (gross == null) {
+                        Text(
+                            text = "Tip: Enter your paycheck Gross Pay above to convert taxes, Union Dues & deductions to % automatically.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    } else if (result.grossPayWasInferred) {
+                        Text(
+                            text = "Gross Pay estimated from stub — adjust above if needed.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    // --- 3. DISCREPANCY SUMMARY BANNER & SIDE-BY-SIDE COMPARISON ---
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (!report.hasDiscrepancies) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                        } else {
+                            amberTint
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (!report.hasDiscrepancies) positiveColor.copy(alpha = 0.35f) else amberAccent.copy(alpha = 0.4f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (!report.hasDiscrepancies) Icons.Default.CheckCircle else Icons.Default.WarningAmber,
+                                contentDescription = null,
+                                tint = if (!report.hasDiscrepancies) positiveColor else amberAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (!report.hasDiscrepancies) {
+                                        "All fields match ✓"
                                     } else {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                        "${report.discrepancies.size} discrepanc${if (report.discrepancies.size == 1) "y" else "ies"} found vs your app"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (!report.hasDiscrepancies) positiveColor else amberAccent
+                                )
+                                Text(
+                                    text = if (!report.hasDiscrepancies) {
+                                        "Logged shifts, rates, taxes & deductions align with this paystub."
+                                    } else {
+                                        "Review differences below and apply 1-tap fixes to match this check."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    if (report.items.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = showOnlyDiscrepancies,
+                                onClick = { showOnlyDiscrepancies = true },
+                                label = {
+                                    Text(
+                                        "Discrepancies (${report.discrepancies.size})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            )
+                            FilterChip(
+                                selected = !showOnlyDiscrepancies,
+                                onClick = { showOnlyDiscrepancies = false },
+                                label = {
+                                    Text(
+                                        "All Fields (${report.items.size})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            )
+                        }
+
+                        val displayedItems = if (showOnlyDiscrepancies) report.discrepancies else report.items
+                        if (displayedItems.isEmpty()) {
+                            Text(
+                                text = "Zero discrepancies — tap 'All Fields' to inspect every matched line.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = positiveColor
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                // Column header
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Field",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1.4f)
+                                    )
+                                    Text(
+                                        "App",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(0.8f)
+                                    )
+                                    Text(
+                                        "Stub",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(0.8f)
+                                    )
+                                    Text(
+                                        "Δ",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(0.8f)
+                                    )
+                                }
+
+                                displayedItems.forEach { item ->
+                                    ReconciliationItemRow(
+                                        item = item,
+                                        positiveColor = positiveColor,
+                                        amberAccent = amberAccent,
+                                        negativeColor = negativeColor
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // --- 4. INTERACTIVE HOURS DISCREPANCY FIXER ---
+                    if (hasStubHours || period.matchedEntries.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (hoursDifferInitially && !hasPendingHoursChanges) {
+                                amberTint.copy(alpha = 0.7f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (hoursDifferInitially && !hasPendingHoursChanges) {
+                                    amberAccent.copy(alpha = 0.4f)
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val currentWorkingReg = workingEntries.sumOf { it.straightHours } + (pendingAddedEntry?.straightHours ?: 0.0)
+                                val currentWorkingOt = workingEntries.sumOf { it.overtimeHours } + (pendingAddedEntry?.overtimeHours ?: 0.0)
+                                Text(
+                                    text = if (hoursDifferInitially) {
+                                        "Fix Logged Hours for This Period?"
+                                    } else {
+                                        "Period Hours (${Formatters.hours(currentWorkingReg)} reg · ${Formatters.hours(currentWorkingOt)} OT)"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (hasStubHours) {
+                                    val stubRegStr = targetStraightHours?.let { Formatters.hours(it) } ?: "—"
+                                    val stubOtStr = targetOvertimeHours?.let { Formatters.hours(it) } ?: "0h"
+                                    Text(
+                                        text = "Logged: ${Formatters.hours(period.loggedStraightHours)} reg, ${Formatters.hours(period.loggedOvertimeHours)} OT  •  " +
+                                            "Paystub: $stubRegStr reg, $stubOtStr OT",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                if (hoursDifferInitially) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                val updatesById = autoHoursPlan.updatedEntries.associateBy { it.id }
+                                                workingEntries = period.matchedEntries.map { updatesById[it.id] ?: it }
+                                                pendingAddedEntry = autoHoursPlan.addedEntry
+                                                hoursActionSummary = autoHoursPlan.description
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                "Auto-Match Hours",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                workingEntries = period.matchedEntries
+                                                pendingAddedEntry = null
+                                                hoursActionSummary = "Keeping original logged hours"
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                "Keep Logged",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+
+                                hoursActionSummary?.let { summary ->
+                                    Text(
+                                        text = summary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (hasPendingHoursChanges) positiveColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                pendingAddedEntry?.let { added ->
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "+ New Adjustment (${Formatters.formatDateDisplay(added.dateIso, short = true)})",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                                Text(
+                                                    text = "${Formatters.hours(added.straightHours)} reg · ${Formatters.hours(added.overtimeHours)} OT · ${added.notes}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    pendingAddedEntry = null
+                                                    hoursActionSummary = null
+                                                },
+                                                modifier = Modifier.size(26.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = "Remove adjustment shift",
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (workingEntries.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = { showShiftInlineEditor = !showShiftInlineEditor },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                    ) {
+                                        Icon(
+                                            if (showShiftInlineEditor) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            if (showShiftInlineEditor) {
+                                                "Hide Individual Shifts (${workingEntries.size})"
+                                            } else {
+                                                "Edit Individual Shifts (${workingEntries.size})"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+
+                                    AnimatedVisibility(visible = showShiftInlineEditor) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            workingEntries.forEachIndexed { idx, entry ->
+                                                InlineShiftHoursRow(
+                                                    entry = entry,
+                                                    onHoursChanged = { newReg, newOt ->
+                                                        workingEntries = workingEntries.toMutableList().apply {
+                                                            this[idx] = entry.copy(
+                                                                straightHours = newReg.coerceAtLeast(0.0),
+                                                                overtimeHours = newOt.coerceAtLeast(0.0)
+                                                            )
+                                                        }
+                                                        hoursActionSummary = "Edited shift hours manually"
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    // --- 5. KEEP TAXES & DEDUCTIONS MATCHING CONTROLS ---
+                    Text(
+                        text = "Tax & Deduction Sync Controls",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = useProgressiveBrackets, onCheckedChange = { useProgressiveBrackets = it })
+                        Text(
+                            text = "Use 2026 Progressive Federal + NY brackets (auto-scales on OT)",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    if (useProgressiveBrackets) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = calibrateExtraWithholding,
+                                onCheckedChange = { calibrateExtraWithholding = it }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Auto-calibrate Extra Fed / NY State Withholding",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                val calFed = preview.nextPaySettings.extraFederalWithholding
+                                val calState = preview.nextPaySettings.extraStateWithholding
+                                if (calibrateExtraWithholding && (calFed > 0.0 || calState > 0.0)) {
+                                    Text(
+                                        text = "Calibrated: " + listOfNotNull(
+                                            calFed.takeIf { it > 0.0 }?.let { "+${Formatters.currency(it)} Fed/check" },
+                                            calState.takeIf { it > 0.0 }?.let { "+${Formatters.currency(it)} State/check" }
+                                        ).joinToString(", "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = positiveColor,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+
+                        preview.withholdingNote?.let { note ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = amberTint,
+                                border = BorderStroke(1.dp, amberAccent.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = note,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    FilledTonalButton(
+                                        onClick = { useProgressiveBrackets = false },
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            "Switch to Flat % Mode for Exact Match",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = usePercentages,
+                            enabled = gross != null,
+                            onCheckedChange = { usePercentages = it }
+                        )
+                        Text(
+                            text = "Save custom taxes, Union Dues & deductions as % of gross (off = \$ Fixed / Check)",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    if (result.regularHourlyRate != null || result.overtimeHourlyRate != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = applyRates, onCheckedChange = { applyRates = it })
+                            Text(
+                                text = "Update hourly rates (" +
+                                    listOfNotNull(
+                                        result.regularHourlyRate?.let { "Reg ${Formatters.currency(it)}/hr" },
+                                        result.overtimeHourlyRate?.let { "OT ${Formatters.currency(it)}/hr" }
+                                    ).joinToString(", ") + ")",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+
+                    if (unmatchedTaxNames.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = roseTint.copy(alpha = 0.65f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = removeUnmatchedTaxes,
+                                    onCheckedChange = { removeUnmatchedTaxes = it }
+                                )
+                                Text(
+                                    text = "Remove ${unmatchedTaxNames.size} extra app tax line${if (unmatchedTaxNames.size == 1) "" else "s"} not on this stub (${unmatchedTaxNames.joinToString(", ")})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    if (unmatchedDedNames.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = roseTint.copy(alpha = 0.65f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = removeUnmatchedDeductions,
+                                    onCheckedChange = { removeUnmatchedDeductions = it }
+                                )
+                                Text(
+                                    text = "Remove ${unmatchedDedNames.size} extra app deduction${if (unmatchedDedNames.size == 1) "" else "s"} not on this stub (${unmatchedDedNames.joinToString(", ")})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    if (liveGap != null && liveGap > 1.50) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = includeGap, onCheckedChange = { includeGap = it })
+                                Text(
+                                    text = "Capture remaining ${Formatters.currency(liveGap)} " +
+                                        "(${liveGapPercent?.let { Formatters.percent(it) } ?: ""}) " +
+                                        "as Other Deductions so Net Pay matches your stub",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                    }
+
+                    // --- 6. EDITABLE DETECTED TAXES & DEDUCTIONS SECTION ---
+                    TextButton(
+                        onClick = { showDetectedLines = !showDetectedLines },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                    ) {
+                        Icon(
+                            if (showDetectedLines) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            if (showDetectedLines) {
+                                "Hide Detected Taxes & Deductions"
+                            } else {
+                                "Edit Detected Taxes & Deductions (${reviewedCustomTaxes.size} custom tax, ${reviewedCustomDeductions.size} custom ded)"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showDetectedLines) {
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Taxes", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                TextButton(
+                                    onClick = {
+                                        editingReviewTaxIndex = null
+                                        showAddTaxInReview = true
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("Add Tax", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                }
+                            }
+
+                            DetectedLineItem("Federal Tax", result.federalTaxAmount, result.federalTaxPercent)
+                            DetectedLineItem("NY State Tax", result.stateTaxAmount, result.stateTaxPercent)
+                            DetectedLineItem(
+                                label = result.detectedNyLocalType?.label ?: "Local / NYC Tax",
+                                amount = result.localTaxAmount,
+                                percent = result.localTaxPercent
+                            )
+                            if (result.socialSecurityAmount != null || result.medicareAmount != null) {
+                                val ficaSum = (result.socialSecurityAmount ?: 0.0) + (result.medicareAmount ?: 0.0)
+                                DetectedLineItem("FICA (SS + Medicare)", ficaSum, null)
+                            }
+                            if (result.nyPflAmount != null || result.nySdiAmount != null) {
+                                val nyStat = (result.nyPflAmount ?: 0.0) + (result.nySdiAmount ?: 0.0)
+                                DetectedLineItem("NY PFL / SDI", nyStat, null)
+                            }
+
+                            reviewedCustomTaxes.forEachIndexed { idx, tax ->
+                                val denom = if (tax.appliesToTaxableWages) incomeTaxable else gross
+                                val pct = denom?.let { round((tax.amount / it) * 10000.0) / 100.0 }
+                                val subLabel = if (tax.appliesToTaxableWages) "${tax.name} (taxable)" else tax.name
+                                EditableReviewLineItem(
+                                    label = subLabel,
+                                    amount = tax.amount,
+                                    percent = pct,
+                                    onEdit = {
+                                        editingReviewTaxIndex = idx
+                                        showAddTaxInReview = true
+                                    },
+                                    onRemove = {
+                                        reviewedCustomTaxes = reviewedCustomTaxes.toMutableList().apply { removeAt(idx) }
+                                    }
+                                )
+                            }
+
+                            HorizontalDivider()
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Deductions & 401(k)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                TextButton(
+                                    onClick = {
+                                        editingReviewDedIndex = null
+                                        showAddDedInReview = true
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("Add Deduction", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                }
+                            }
+
+                            DetectedLineItem("Union Dues", result.unionDuesAmount, result.unionDuesPercent)
+                            DetectedLineItem("Traditional 401(k)", result.traditional401kAmount, result.traditional401kPercent)
+                            DetectedLineItem("Roth 401(k)", result.roth401kAmount, result.roth401kPercent)
+
+                            reviewedCustomDeductions.forEachIndexed { idx, ded ->
+                                val pct = gross?.let { round((ded.amount / it) * 10000.0) / 100.0 }
+                                val label = if (ded.isPreTax) "${ded.name} (pre-tax)" else ded.name
+                                EditableReviewLineItem(
+                                    label = label,
+                                    amount = ded.amount,
+                                    percent = pct,
+                                    onEdit = {
+                                        editingReviewDedIndex = idx
+                                        showAddDedInReview = true
+                                    },
+                                    onRemove = {
+                                        reviewedCustomDeductions = reviewedCustomDeductions.toMutableList().apply { removeAt(idx) }
                                     }
                                 )
                             }
                         }
                     }
-                } else if (result.netPay != null) {
-                    Text(
-                        text = "Detected Net Pay on Stub: ${Formatters.currency(result.netPay)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
 
-                HorizontalDivider()
-
-                // --- TAXES SECTION ---
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Taxes",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    TextButton(
-                        onClick = {
-                            editingReviewTaxIndex = null
-                            showAddTaxInReview = true
-                        },
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text("Add Tax", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                    }
-                }
-
-                DetectedLineItem("Federal Tax", result.federalTaxAmount, result.federalTaxPercent)
-                DetectedLineItem("NY State Tax", result.stateTaxAmount, result.stateTaxPercent)
-                DetectedLineItem(
-                    label = result.detectedNyLocalType?.label ?: "Local / NYC Tax",
-                    amount = result.localTaxAmount,
-                    percent = result.localTaxPercent
-                )
-                if (result.socialSecurityAmount != null || result.medicareAmount != null) {
-                    val ficaSum = (result.socialSecurityAmount ?: 0.0) + (result.medicareAmount ?: 0.0)
-                    DetectedLineItem("FICA (SS + Medicare)", ficaSum, null)
-                }
-                if (result.nyPflAmount != null || result.nySdiAmount != null) {
-                    val nyStat = (result.nyPflAmount ?: 0.0) + (result.nySdiAmount ?: 0.0)
-                    DetectedLineItem("NY PFL / SDI", nyStat, null)
-                }
-
-                reviewedCustomTaxes.forEachIndexed { idx, tax ->
-                    val denom = if (tax.appliesToTaxableWages) incomeTaxable else gross
-                    val pct = denom?.let { round((tax.amount / it) * 10000.0) / 100.0 }
-                    val subLabel = if (tax.appliesToTaxableWages) "${tax.name} (taxable)" else tax.name
-                    EditableReviewLineItem(
-                        label = subLabel,
-                        amount = tax.amount,
-                        percent = pct,
-                        onEdit = {
-                            editingReviewTaxIndex = idx
-                            showAddTaxInReview = true
-                        },
-                        onRemove = {
-                            reviewedCustomTaxes = reviewedCustomTaxes.toMutableList().apply { removeAt(idx) }
-                        }
-                    )
-                }
-
-                HorizontalDivider()
-
-                // --- DEDUCTIONS & 401(K) SECTION ---
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Deductions & 401(k)",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    TextButton(
-                        onClick = {
-                            editingReviewDedIndex = null
-                            showAddDedInReview = true
-                        },
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text("Add Deduction", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                    }
-                }
-
-                DetectedLineItem("Union Dues", result.unionDuesAmount, result.unionDuesPercent)
-                DetectedLineItem("Traditional 401(k)", result.traditional401kAmount, result.traditional401kPercent)
-                DetectedLineItem("Roth 401(k)", result.roth401kAmount, result.roth401kPercent)
-
-                reviewedCustomDeductions.forEachIndexed { idx, ded ->
-                    val pct = gross?.let { round((ded.amount / it) * 10000.0) / 100.0 }
-                    val label = if (ded.isPreTax) "${ded.name} (pre-tax)" else ded.name
-                    EditableReviewLineItem(
-                        label = label,
-                        amount = ded.amount,
-                        percent = pct,
-                        onEdit = {
-                            editingReviewDedIndex = idx
-                            showAddDedInReview = true
-                        },
-                        onRemove = {
-                            reviewedCustomDeductions = reviewedCustomDeductions.toMutableList().apply { removeAt(idx) }
-                        }
-                    )
-                }
-
-                if (!hasAnyItems && result.regularHourlyRate == null) {
-                    Text(
-                        text = "No deduction lines were recognized automatically. Tap + Add Tax / + Add Deduction above, or try a sharper photo.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-
-                if (liveGap != null && liveGap > 1.50) {
+                    // --- 7. LIVE "AFTER APPLYING FIXES" PREVIEW ---
+                    val allCleanAfterFix = preview.remainingDiscrepancies.isEmpty()
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (allCleanAfterFix) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (allCleanAfterFix) positiveColor.copy(alpha = 0.4f) else MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Checkbox(checked = includeGap, onCheckedChange = { includeGap = it })
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "After Applying Fixes",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (allCleanAfterFix) positiveColor.copy(alpha = 0.16f) else amberAccent.copy(alpha = 0.18f)
+                                ) {
+                                    Text(
+                                        text = if (allCleanAfterFix) {
+                                            "0 discrepancies ✓"
+                                        } else {
+                                            "${preview.remainingDiscrepancies.size} remaining"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (allCleanAfterFix) positiveColor else amberAccent,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PreviewStatCell(
+                                    label = "Pred. Gross",
+                                    value = Formatters.currency(preview.predictedSummary.grossPay),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                PreviewStatCell(
+                                    label = "Pred. Taxes",
+                                    value = "-${Formatters.currency(preview.predictedSummary.totalTaxes)}",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                PreviewStatCell(
+                                    label = "Pred. Net",
+                                    value = Formatters.currency(preview.predictedSummary.netPay),
+                                    valueColor = positiveColor,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            preview.netDeltaVsPaystub?.let { netDiff ->
+                                val matchesNet = abs(netDiff) <= PaystubReconciler.MONEY_TOLERANCE
+                                Text(
+                                    text = if (matchesNet) {
+                                        "Predicted Net matches paystub (${Formatters.currency(result.netPay ?: 0.0)}) ✓"
+                                    } else {
+                                        "Net Δ vs paystub: ${Formatters.signedCurrency(netDiff)} (stub ${Formatters.currency(result.netPay ?: 0.0)})"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (matchesNet) positiveColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            if (!allCleanAfterFix) {
+                                val remNames = preview.remainingDiscrepancies.take(4).joinToString(", ") { it.label } +
+                                    if (preview.remainingDiscrepancies.size > 4) "…" else ""
+                                Text(
+                                    text = "Remaining: $remNames",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    // Optional Raw OCR text preview
+                    TextButton(
+                        onClick = { showRawText = !showRawText },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                    ) {
+                        Text(if (showRawText) "Hide Scanned OCR Text" else "View Scanned OCR Text", style = MaterialTheme.typography.labelSmall)
+                    }
+                    AnimatedVisibility(visible = showRawText) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text(
-                                text = "Capture remaining ${Formatters.currency(liveGap)} " +
-                                    "(${liveGapPercent?.let { Formatters.percent(it) } ?: ""}) " +
-                                    "as Other Deductions so Net Pay matches your stub",
+                                text = result.rawText,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                                modifier = Modifier.padding(10.dp)
                             )
                         }
                     }
@@ -2230,77 +3086,89 @@ private fun PaystubReviewDialog(
 
                 HorizontalDivider()
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = useProgressiveBrackets, onCheckedChange = { useProgressiveBrackets = it })
-                    Text(
-                        text = "Use 2026 Progressive Federal + NY brackets (auto-scales taxes on overtime)",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = usePercentages,
-                        enabled = gross != null,
-                        onCheckedChange = { usePercentages = it }
-                    )
-                    Text(
-                        text = "Save custom taxes, Union Dues & deductions as % of gross (off = \$ Fixed / Check)",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-
-                if (result.regularHourlyRate != null || result.overtimeHourlyRate != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = applyRates, onCheckedChange = { applyRates = it })
-                        Text(
-                            text = "Update hourly rates (" +
-                                listOfNotNull(
-                                    result.regularHourlyRate?.let { "Reg ${Formatters.currency(it)}/hr" },
-                                    result.overtimeHourlyRate?.let { "OT ${Formatters.currency(it)}/hr" }
-                                ).joinToString(", ") + ")",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-
-                TextButton(onClick = { showRawText = !showRawText }) {
-                    Text(if (showRawText) "Hide Scanned Text" else "View Scanned OCR Text")
-                }
-                AnimatedVisibility(visible = showRawText) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
+                // Sticky Footer
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        enabled = hasAnyItems,
+                        onClick = {
+                            val parts = buildList {
+                                if (changedEntries.isNotEmpty() || pendingAddedEntry != null) {
+                                    add("synced period hours")
+                                }
+                                add("updated taxes & deductions")
+                            }.joinToString(" & ")
+                            onApplyReconciled(
+                                preview.nextPaySettings,
+                                changedEntries,
+                                pendingAddedEntry,
+                                "Paystub matched — $parts!"
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(
-                            text = result.rawText,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(10.dp)
+                            "Apply Fixes & Match Check",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                enabled = hasAnyItems || (applyRates && (result.regularHourlyRate != null || result.overtimeHourlyRate != null)),
-                onClick = {
-                    onApply(
-                        applyRates,
-                        useProgressiveBrackets,
-                        usePercentages,
-                        includeGap,
-                        reviewedCustomTaxes,
-                        reviewedCustomDeductions
-                    )
-                }
-            ) { Text("Apply All") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
-    )
+    }
+
+    if (showStartDatePicker) {
+        val initialMillis = PayCalculator.parseDateOrNull(period.startDateIso)
+            ?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
+        val state = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showStartDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { ms ->
+                        overrideStartIso = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate().toString()
+                    }
+                    showStartDatePicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStartDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = state)
+        }
+    }
+
+    if (showEndDatePicker) {
+        val initialMillis = PayCalculator.parseDateOrNull(period.endDateIso)
+            ?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
+        val state = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showEndDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { ms ->
+                        overrideEndIso = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate().toString()
+                    }
+                    showEndDatePicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEndDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = state)
+        }
+    }
 
     if (showAddTaxInReview) {
         val editing = editingReviewTaxIndex?.let { reviewedCustomTaxes.getOrNull(it) }
@@ -2333,6 +3201,209 @@ private fun PaystubReviewDialog(
                 }
                 showAddDedInReview = false
             }
+        )
+    }
+}
+
+@Composable
+private fun ReconciliationItemRow(
+    item: ReconciliationItem,
+    positiveColor: Color,
+    amberAccent: Color,
+    negativeColor: Color
+) {
+    val (statusLabel, statusColor) = when (item.status) {
+        ReconciliationStatus.MATCHED -> "Match" to positiveColor
+        ReconciliationStatus.MISMATCH -> "Diff" to amberAccent
+        ReconciliationStatus.MISSING_IN_APP -> "Missing" to negativeColor
+        ReconciliationStatus.EXTRA_IN_APP -> "Extra" to MaterialTheme.colorScheme.secondary
+    }
+
+    fun formatValue(value: Double?): String {
+        if (value == null) return "—"
+        return when (item.unit) {
+            ReconciliationUnit.HOURS -> Formatters.hours(value)
+            ReconciliationUnit.RATE -> "${Formatters.currency(value)}/h"
+            ReconciliationUnit.CURRENCY -> Formatters.currency(value)
+        }
+    }
+
+    fun formatDelta(delta: Double): String {
+        return when (item.unit) {
+            ReconciliationUnit.HOURS -> Formatters.signedHours(delta)
+            ReconciliationUnit.RATE -> Formatters.signedCurrency(delta)
+            ReconciliationUnit.CURRENCY -> Formatters.signedCurrency(delta)
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(
+            alpha = if (item.status == ReconciliationStatus.MATCHED) 0.35f else 0.7f
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1.4f)) {
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = statusColor.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = statusColor,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = formatValue(item.appValue),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.weight(0.8f)
+                )
+                Text(
+                    text = formatValue(item.paystubValue),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.weight(0.8f)
+                )
+                Text(
+                    text = if (item.status == ReconciliationStatus.MATCHED) "✓" else formatDelta(item.delta),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = statusColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.weight(0.8f)
+                )
+            }
+            item.fixHint?.let { hint ->
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineShiftHoursRow(
+    entry: TimeEntry,
+    onHoursChanged: (newStraight: Double, newOvertime: Double) -> Unit
+) {
+    var regText by remember(entry.id, entry.straightHours) {
+        mutableStateOf(Formatters.decimalInput(entry.straightHours))
+    }
+    var otText by remember(entry.id, entry.overtimeHours) {
+        mutableStateOf(Formatters.decimalInput(entry.overtimeHours))
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = Formatters.formatDateDisplay(entry.dateIso, short = true),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val sub = entry.location.ifBlank { entry.notes }
+                if (sub.isNotBlank()) {
+                    Text(
+                        text = sub,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = regText,
+                onValueChange = { raw ->
+                    regText = raw
+                    raw.toDoubleOrNull()?.let { v ->
+                        onHoursChanged(v, otText.toDoubleOrNull() ?: entry.overtimeHours)
+                    }
+                },
+                label = { Text("Reg", style = MaterialTheme.typography.labelSmall) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.width(74.dp)
+            )
+            OutlinedTextField(
+                value = otText,
+                onValueChange = { raw ->
+                    otText = raw
+                    raw.toDoubleOrNull()?.let { v ->
+                        onHoursChanged(regText.toDoubleOrNull() ?: entry.straightHours, v)
+                    }
+                },
+                label = { Text("OT", style = MaterialTheme.typography.labelSmall) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.width(74.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PreviewStatCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.ExtraBold,
+            color = valueColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -2579,14 +3650,4 @@ private fun DetectedLineItem(
             )
         }
     }
-}
-
-private fun createTempScanUri(context: Context): Uri {
-    val scanDir = File(context.cacheDir, "scans").apply { mkdirs() }
-    val imageFile = File(scanDir, "check_${System.currentTimeMillis()}.jpg")
-    return FileProvider.getUriForFile(
-        context,
-        "${context.packageName}.fileprovider",
-        imageFile
-    )
 }

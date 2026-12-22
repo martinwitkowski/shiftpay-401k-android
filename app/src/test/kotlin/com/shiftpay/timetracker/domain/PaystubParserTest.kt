@@ -250,4 +250,132 @@ class PaystubParserTest {
         assertEquals(3.0, updated.unionDuesPercent!!, 0.01)
         assertEquals(2.0, updated.otherDeductions.first().percentOfGross!!, 0.01)
     }
+
+    @Test
+    fun parsesSampleStubDatesAndHoursAndPreservesAcrossWithGrossPay() {
+        val parsed = PaystubParser.parse(PaystubParser.SAMPLE_PAYSTUB_TEXT)
+
+        assertEquals("2026-12-10", parsed.payPeriodStartDateIso)
+        assertEquals("2026-12-16", parsed.payPeriodEndDateIso)
+        assertEquals("2026-12-18", parsed.payDateIso)
+        assertEquals(35.0, parsed.straightHours!!, 0.01)
+        assertEquals(6.0, parsed.overtimeHours!!, 0.01)
+
+        val adjusted = parsed.withGrossPay(2000.0)
+        assertEquals("2026-12-10", adjusted.payPeriodStartDateIso)
+        assertEquals("2026-12-16", adjusted.payPeriodEndDateIso)
+        assertEquals("2026-12-18", adjusted.payDateIso)
+        assertEquals(35.0, adjusted.straightHours!!, 0.01)
+        assertEquals(6.0, adjusted.overtimeHours!!, 0.01)
+
+        val cleared = parsed.withGrossPay(null)
+        assertEquals("2026-12-10", cleared.payPeriodStartDateIso)
+        assertEquals("2026-12-16", cleared.payPeriodEndDateIso)
+        assertEquals("2026-12-18", cleared.payDateIso)
+        assertEquals(35.0, cleared.straightHours!!, 0.01)
+        assertEquals(6.0, cleared.overtimeHours!!, 0.01)
+    }
+
+    @Test
+    fun parsesDiversePayPeriodDateFormatsAndSwapsReversedRanges() {
+        val cases = listOf(
+            "Period: 12/10/26 to 12/16/26\nCheck Date: 12/18/26" to Triple("2026-12-10", "2026-12-16", "2026-12-18"),
+            "From 12-10-2026 thru 12-16-2026\nAdvice Date: 12-18-2026" to Triple("2026-12-10", "2026-12-16", "2026-12-18"),
+            "Pay Period: 2026-12-10 - 2026-12-16\nIssue Date: 2026-12-18" to Triple("2026-12-10", "2026-12-16", "2026-12-18"),
+            "Pay Period: Dec 10, 2026 - Dec 16, 2026\nPay Date: December 18, 2026" to Triple("2026-12-10", "2026-12-16", "2026-12-18"),
+            "Period: 10 Dec 2026 to 16 Dec 2026\nCheck Date: 18 Dec 2026" to Triple("2026-12-10", "2026-12-16", "2026-12-18"),
+            "Pay Period: 1/5/2026 - 1/11/2026" to Triple("2026-01-05", "2026-01-11", null),
+            // Reversed range should swap safely
+            "Pay Period: 12/16/2026 - 12/10/2026" to Triple("2026-12-10", "2026-12-16", null)
+        )
+
+        for ((text, expected) in cases) {
+            val parsed = PaystubParser.parse(text)
+            assertEquals("Start mismatch for: $text", expected.first, parsed.payPeriodStartDateIso)
+            assertEquals("End mismatch for: $text", expected.second, parsed.payPeriodEndDateIso)
+            assertEquals("PayDate mismatch for: $text", expected.third, parsed.payDateIso)
+        }
+    }
+
+    @Test
+    fun parsesSeparateStartEndWeekEndingNextLineDatesAndRejectsInvalidDates() {
+        val separateLines = """
+            Period Beginning
+            12/10/2026
+            Period Ending
+            12/16/2026
+            Pay Date
+            12/18/2026
+        """.trimIndent()
+        val parsedSeparate = PaystubParser.parse(separateLines)
+        assertEquals("2026-12-10", parsedSeparate.payPeriodStartDateIso)
+        assertEquals("2026-12-16", parsedSeparate.payPeriodEndDateIso)
+        assertEquals("2026-12-18", parsedSeparate.payDateIso)
+
+        val weekEndingOnly = """
+            W/E: 12/16/26
+            Check Date: 12/18/26
+        """.trimIndent()
+        val parsedWe = PaystubParser.parse(weekEndingOnly)
+        assertNull(parsedWe.payPeriodStartDateIso)
+        assertEquals("2026-12-16", parsedWe.payPeriodEndDateIso)
+        assertEquals("2026-12-18", parsedWe.payDateIso)
+
+        val payDateOnly = """
+            Advice Date: 12/18/2026
+            Gross Pay 1,400.00
+        """.trimIndent()
+        val parsedPayOnly = PaystubParser.parse(payDateOnly)
+        assertNull(parsedPayOnly.payPeriodStartDateIso)
+        assertNull(parsedPayOnly.payPeriodEndDateIso)
+        assertEquals("2026-12-18", parsedPayOnly.payDateIso)
+
+        // Invalid calendar date (Feb 30) is safely ignored
+        val invalidDateStub = "Pay Period: 02/30/2026 - 03/06/2026"
+        val parsedInvalid = PaystubParser.parse(invalidDateStub)
+        assertNull(parsedInvalid.payPeriodStartDateIso)
+        assertNull(parsedInvalid.payPeriodEndDateIso)
+    }
+
+    @Test
+    fun parsesInlineHoursSumsMultipleRowsIgnoresYtdHoursAndInfersHoursFromRate() {
+        // 1. Inline hours tokens + multiple rows summed
+        val inlineStub = """
+            EARNINGS
+            Regular Day 21.0 hrs @ $40.00/hr 840.00
+            Regular Night 14.00 hr @ $40.00/hr 560.00
+            Overtime 1.5x 4h @ $60.00/hr 240.00
+            OT Weekend 2.5 hrs @ $60.00/hr 150.00
+            Gross Pay 1,790.00
+        """.trimIndent()
+        val parsedInline = PaystubParser.parse(inlineStub)
+        assertEquals(35.0, parsedInline.straightHours!!, 0.01)
+        assertEquals(6.5, parsedInline.overtimeHours!!, 0.01)
+        assertEquals(40.0, parsedInline.regularHourlyRate!!, 0.01)
+        assertEquals(60.0, parsedInline.overtimeHourlyRate!!, 0.01)
+
+        // 2. Tabular row with YTD Hours column must NEVER misread YTD hours as current hours
+        val ytdHoursStub = """
+            EARNINGS     CURR HRS   YTD HRS    RATE     CURRENT      YTD
+            Regular       35.00    1,820.00   45.00    1,575.00   81,900.00
+            Overtime       8.00      240.00   67.50      540.00   16,200.00
+            Gross Pay                                  2,115.00   98,100.00
+        """.trimIndent()
+        val parsedYtd = PaystubParser.parse(ytdHoursStub)
+        assertEquals(35.0, parsedYtd.straightHours!!, 0.01)
+        assertEquals(8.0, parsedYtd.overtimeHours!!, 0.01)
+        assertEquals(45.0, parsedYtd.regularHourlyRate!!, 0.01)
+        assertEquals(67.5, parsedYtd.overtimeHourlyRate!!, 0.01)
+
+        // 3. Infer hours from payAmount / rate when explicit hours column is omitted
+        val inferStub = """
+            EARNINGS
+            Regular Rate: $50.00  1,750.00  84,000.00
+            Overtime Rate: $75.00  300.00   9,000.00
+            Gross Pay 2,050.00
+        """.trimIndent()
+        val parsedInfer = PaystubParser.parse(inferStub)
+        assertEquals(35.0, parsedInfer.straightHours!!, 0.01)
+        assertEquals(4.0, parsedInfer.overtimeHours!!, 0.01)
+    }
 }

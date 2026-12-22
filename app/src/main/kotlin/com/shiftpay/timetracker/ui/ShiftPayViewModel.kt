@@ -872,6 +872,44 @@ class ShiftPayViewModel(
         )
     }
 
+    fun applyReconciledPaystub(
+        nextPaySettings: PaySettings,
+        updatedEntries: List<TimeEntry>,
+        addedEntry: TimeEntry?,
+        summaryMessage: String
+    ) {
+        val updatesById = updatedEntries.associate { entry ->
+            entry.id to entry.copy(
+                notes = entry.notes.trim().take(MAX_SHIFT_DESCRIPTION_LENGTH),
+                location = entry.location.trim().take(MAX_SHIFT_LOCATION_LENGTH)
+            )
+        }
+        val sanitizedAdded = addedEntry?.copy(
+            notes = addedEntry.notes.trim().take(MAX_SHIFT_DESCRIPTION_LENGTH),
+            location = addedEntry.location.trim().take(MAX_SHIFT_LOCATION_LENGTH)
+        )
+
+        val currentEntries = _uiState.value.allEntries
+        val mapped = currentEntries.map { existing -> updatesById[existing.id] ?: existing }
+        val finalEntries = if (sanitizedAdded != null) mapped + sanitizedAdded else mapped
+
+        val currentRecurring = _uiState.value.recurringShiftSettings
+        val updatedRecurring = if (sanitizedAdded != null && sanitizedAdded.dateIso in currentRecurring.suppressedDates) {
+            currentRecurring.copy(suppressedDates = currentRecurring.suppressedDates - sanitizedAdded.dateIso)
+        } else {
+            currentRecurring
+        }
+
+        _uiState.update { it.copy(scannedPaystub = null, scanError = null) }
+        persist(
+            entries = finalEntries,
+            paySettings = nextPaySettings,
+            recurringSettings = updatedRecurring,
+            triggerAutoBackup = true,
+            statusMessage = summaryMessage.ifBlank { "Applied paystub fixes & synced settings!" }
+        )
+    }
+
     fun updateReminderSettings(transform: (ReminderSettings) -> ReminderSettings) {
         val updated = transform(_uiState.value.reminderSettings)
         reminderScheduler.syncSchedule(updated)

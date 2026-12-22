@@ -1,5 +1,12 @@
 package com.shiftpay.timetracker.ui
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +42,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,15 +53,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.shiftpay.timetracker.scanner.CheckTextRecognizer
 import com.shiftpay.timetracker.ui.screens.Calculator401kTab
 import com.shiftpay.timetracker.ui.screens.DeductionsTab
+import com.shiftpay.timetracker.ui.screens.PastePaystubDialog
+import com.shiftpay.timetracker.ui.screens.PaystubReviewDialog
+import com.shiftpay.timetracker.ui.screens.ScanCheckSourceDialog
 import com.shiftpay.timetracker.ui.screens.TimeTrackerTab
 import com.shiftpay.timetracker.ui.screens.YearProjectionTab
 import com.shiftpay.timetracker.ui.theme.HeroCobaltEnd
@@ -61,6 +77,8 @@ import com.shiftpay.timetracker.ui.theme.HeroTealMid
 import com.shiftpay.timetracker.ui.theme.InvestIndigoEnd
 import com.shiftpay.timetracker.ui.theme.InvestVioletStart
 import com.shiftpay.timetracker.ui.theme.LocationBlue
+import kotlinx.coroutines.launch
+import java.io.File
 
 private enum class AppTab(
     val title: String,
@@ -77,12 +95,63 @@ private enum class AppTab(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShiftPayApp(viewModel: ShiftPayViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val safeTabIndex = selectedTabIndex.coerceIn(0, AppTab.entries.lastIndex)
     val selectedTab = AppTab.entries[safeTabIndex]
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    var showScanSourceDialog by remember { mutableStateOf(false) }
+    var showPasteDialog by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    fun scanImageUri(uri: Uri) {
+        viewModel.setScanningInProgress(true)
+        scope.launch {
+            runCatching { CheckTextRecognizer.recognizeTextFromUri(context, uri) }
+                .onSuccess { text -> viewModel.processScannedText(text) }
+                .onFailure { err -> viewModel.onScanFailed(err.localizedMessage ?: "Failed to read check image.") }
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        if (success && uri != null) scanImageUri(uri)
+    }
+
+    fun launchCameraInternal() {
+        val uri = createTempScanUri(context)
+        pendingCameraUri = uri
+        takePictureLauncher.launch(uri)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) launchCameraInternal()
+        else viewModel.onScanFailed("Camera permission is needed to take a photo of your check. You can still pick from Gallery or paste text.")
+    }
+
+    fun launchCameraWithPermissionCheck() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) launchCameraInternal() else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) scanImageUri(uri) }
+
+    fun launchGallery() {
+        galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
 
     // Reload when returning to the app (e.g., after tapping +2h OT on a notification)
     DisposableEffect(lifecycleOwner) {
@@ -222,6 +291,7 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
                 onSaveEntry = viewModel::upsertTimeEntry,
                 onUpdateEntryQuickDetails = viewModel::updateEntryQuickDetails,
                 onDeleteEntry = viewModel::deleteTimeEntry,
+                onOpenScanCheck = { showScanSourceDialog = true },
                 modifier = contentModifier
             )
             AppTab.YEAR_PROJECTION -> YearProjectionTab(
@@ -249,12 +319,9 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
                 onFillRecurringForPayroll = viewModel::fillRecurringForActivePayroll,
                 onUpdateReminderSettings = viewModel::updateReminderSettings,
                 onSendTestReminder = viewModel::sendTestReminderNotification,
-                onScanStarted = { viewModel.setScanningInProgress(true) },
-                onScannedTextReady = viewModel::processScannedText,
-                onScanFailed = viewModel::onScanFailed,
-                onUpdateScannedGross = viewModel::updateScannedGrossPay,
-                onDismissScanResult = viewModel::dismissScannedPaystub,
-                onApplyScanResult = viewModel::applyScannedPaystub,
+                onLaunchCameraScan = ::launchCameraWithPermissionCheck,
+                onLaunchGalleryScan = ::launchGallery,
+                onOpenPasteScanDialog = { showPasteDialog = true },
                 onToggleAutoBackupOnChange = viewModel::setAutoBackupOnChange,
                 onToggleDailyBackup = viewModel::setDailyBackupEnabled,
                 onLinkBackupFile = viewModel::linkBackupFile,
@@ -265,4 +332,45 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
             )
         }
     }
+
+    if (showScanSourceDialog) {
+        ScanCheckSourceDialog(
+            onDismiss = { showScanSourceDialog = false },
+            onTakePhoto = ::launchCameraWithPermissionCheck,
+            onPickGallery = ::launchGallery,
+            onPasteText = { showPasteDialog = true }
+        )
+    }
+
+    if (showPasteDialog) {
+        PastePaystubDialog(
+            onDismiss = { showPasteDialog = false },
+            onParse = { text ->
+                showPasteDialog = false
+                viewModel.processScannedText(text)
+            }
+        )
+    }
+
+    uiState.scannedPaystub?.let { parsed ->
+        PaystubReviewDialog(
+            result = parsed,
+            allEntries = uiState.allEntries,
+            currentPaySettings = uiState.paySettings,
+            payrollPeriodSettings = uiState.payrollPeriodSettings,
+            onGrossChanged = viewModel::updateScannedGrossPay,
+            onDismiss = viewModel::dismissScannedPaystub,
+            onApplyReconciled = viewModel::applyReconciledPaystub
+        )
+    }
+}
+
+private fun createTempScanUri(context: Context): Uri {
+    val scanDir = File(context.cacheDir, "scans").apply { mkdirs() }
+    val imageFile = File(scanDir, "check_${System.currentTimeMillis()}.jpg")
+    return FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        imageFile
+    )
 }

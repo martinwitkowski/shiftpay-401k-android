@@ -2188,9 +2188,14 @@ internal fun PaystubReviewDialog(
     }
     var calibrateExtraWithholding by remember(result.rawText) { mutableStateOf(true) }
     var usePercentages by remember(result.rawText) { mutableStateOf(result.grossPay != null) }
-    var includeGap by remember(result.rawText) { mutableStateOf(result.unaccountedDeductionAmount != null) }
-    var removeUnmatchedTaxes by remember(result.rawText) { mutableStateOf(false) }
-    var removeUnmatchedDeductions by remember(result.rawText) { mutableStateOf(false) }
+    var includeGap by remember(result.rawText) {
+        mutableStateOf(
+            result.unaccountedDeductionAmount != null &&
+                (result.unaccountedDeductionPercent ?: 0.0) < 35.0
+        )
+    }
+    var removeUnmatchedTaxes by remember(result.rawText) { mutableStateOf(true) }
+    var removeUnmatchedDeductions by remember(result.rawText) { mutableStateOf(true) }
 
     // UI expand/filter states
     var showOnlyDiscrepancies by remember(result.rawText) { mutableStateOf(true) }

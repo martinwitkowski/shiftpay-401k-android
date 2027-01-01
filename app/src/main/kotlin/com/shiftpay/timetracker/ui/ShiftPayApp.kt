@@ -292,6 +292,8 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
                 onUpdateEntryQuickDetails = viewModel::updateEntryQuickDetails,
                 onDeleteEntry = viewModel::deleteTimeEntry,
                 onOpenScanCheck = { showScanSourceDialog = true },
+                onApplyFredGellerPreset = viewModel::applyFredGellerLocal3Preset,
+                onOpenSettings = { selectedTabIndex = AppTab.SETTINGS.ordinal },
                 modifier = contentModifier
             )
             AppTab.YEAR_PROJECTION -> YearProjectionTab(

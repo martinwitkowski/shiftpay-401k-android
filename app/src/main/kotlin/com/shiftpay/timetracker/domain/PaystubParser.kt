@@ -523,7 +523,8 @@ object PaystubParser {
                 if (named != null) {
                     val (label, isPreTax) = named
                     val amount = extractCurrentAmount(line, nextLine)
-                    if (amount != null && amount > 0.0 && amount < (grossPay ?: 100000.0)) {
+                    val maxNamedBound = grossPay?.let { it * 0.50 } ?: 100000.0
+                    if (amount != null && amount > 0.0 && amount < maxNamedBound) {
                         addOrMergeOtherDeduction(label, amount, isPreTax)
                         matchedLines.add("$label: ${formatLineMatch(line, amount)}")
                         continue
@@ -534,7 +535,7 @@ object PaystubParser {
             // 15. Dynamic Catch-All for any unrecognized custom tax or custom deduction line
             if (currentSection != Section.EARNINGS && !isSkippableDynamicLine(lower)) {
                 val amount = extractCurrentAmount(line, nextLine)
-                val maxBound = grossPay ?: 100000.0
+                val maxBound = grossPay?.let { it * 0.50 } ?: 100000.0
                 if (amount != null && amount >= 0.01 && amount < maxBound) {
                     val cleanLabel = cleanDynamicLabel(line)
                     if (cleanLabel != null) {
@@ -585,15 +586,16 @@ object PaystubParser {
             }
         }
 
-        // Guard against any dynamic item parsed before Gross Pay appeared that is >= Gross Pay
+        // Guard against any dynamic item >= 50% of Gross Pay (prevents misread Net Pay, Direct Deposit, Total, or YTD lines)
         val finalGross = grossPay
-        val filteredCustomTaxes = if (finalGross != null && finalGross > 0.0) {
-            customTaxes.filter { it.amount < finalGross }
+        val maxDynamicAmount = finalGross?.takeIf { it > 0.0 }?.let { it * 0.50 }
+        val filteredCustomTaxes = if (maxDynamicAmount != null) {
+            customTaxes.filter { it.amount < maxDynamicAmount }
         } else {
             customTaxes.toList()
         }
-        val filteredOtherDeductions = if (finalGross != null && finalGross > 0.0) {
-            otherDeductions.filter { it.amount < finalGross }
+        val filteredOtherDeductions = if (maxDynamicAmount != null) {
+            otherDeductions.filter { it.amount < maxDynamicAmount }
         } else {
             otherDeductions.toList()
         }
@@ -749,12 +751,15 @@ object PaystubParser {
         return lower.contains("total ") ||
             lower.endsWith(" total") ||
             lower == "total" ||
+            lower.contains("tota1") ||
+            lower.contains("totai") ||
             lower.contains("subtotal") ||
             lower.contains("sub-total") ||
             lower.contains("sub total") ||
+            lower.contains("summary") ||
             lower.contains("taxable wages") ||
             lower.contains("taxable gross") ||
-            lower.contains("ytd only") ||
+            lower.contains("ytd") ||
             lower.contains("pay date") ||
             lower.contains("check date") ||
             lower.contains("advice date") ||
@@ -771,7 +776,7 @@ object PaystubParser {
             lower.contains("acct") ||
             lower.contains("checking") ||
             lower.contains("savings") ||
-            lower.contains("direct deposit") ||
+            lower.contains("deposit") ||
             lower.contains("net pay") ||
             lower.contains("net check") ||
             lower.contains("take home") ||

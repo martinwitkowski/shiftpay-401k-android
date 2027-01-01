@@ -437,4 +437,39 @@ class PaystubParserTest {
         assertEquals(65.00, parsed.otherDeductions.first().amount, 0.01)
         assertNull(parsed.unaccountedDeductionAmount)
     }
+
+    @Test
+    fun rejectsBogusDynamicLinesAtOrAbove50PercentOfGrossAndOcrTypoSummaryRows() {
+        val noisyOcrStub = """
+            Gross Pay                         2,000.00
+
+            TAXES                             CURRENT
+            Federal Income Tax                 -280.00
+            NY State Tax                       -110.00
+            Bogus Misread Tax                -1,100.00
+            Tota1 Taxes                        -390.00
+            YTD Taxes                          -500.00
+
+            DEDUCTIONS                        CURRENT
+            Union Dues                          -45.00
+            Bogus Giant Line                 -1,240.00
+            Totai Deductions                   -435.00
+            Pay Summary                        -600.00
+            Bank Deposit                       -750.00
+            Checking Transfer                  -300.00
+            Savings Split                      -200.00
+            HRA                                 -40.00
+        """.trimIndent()
+
+        val parsed = PaystubParser.parse(noisyOcrStub)
+
+        assertEquals(2000.0, parsed.grossPay!!, 0.01)
+        assertTrue(
+            "Expected 0 bogus custom taxes, got: ${parsed.customTaxes}",
+            parsed.customTaxes.isEmpty()
+        )
+        assertEquals(1, parsed.otherDeductions.size)
+        assertEquals("HRA Deduction", parsed.otherDeductions.first().name)
+        assertEquals(40.0, parsed.otherDeductions.first().amount, 0.01)
+    }
 }

@@ -1,15 +1,26 @@
 package com.shiftpay.timetracker.domain
 
+import com.shiftpay.timetracker.model.DeductionMode
 import com.shiftpay.timetracker.model.PaySettings
 import com.shiftpay.timetracker.model.PayrollPeriodSettings
 import com.shiftpay.timetracker.model.TimeEntry
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.time.LocalDateTime
 import java.util.Locale
 import kotlin.math.roundToLong
 
+@Serializable
+data class CsvSyncedSettingsPayload(
+    val paySettings: PaySettings = PaySettings(),
+    val payrollPeriodSettings: PayrollPeriodSettings = PayrollPeriodSettings()
+)
+
 data class CsvImportResult(
     val entries: List<TimeEntry>,
-    val skippedRows: Int
+    val skippedRows: Int,
+    val importedPaySettings: PaySettings? = null,
+    val importedPayrollSettings: PayrollPeriodSettings? = null
 )
 
 /**
@@ -19,10 +30,21 @@ data class CsvImportResult(
  * Federal/NY/NYC brackets and statutory deductions reflect actual weekly/bi-weekly paychecks,
  * then allocates each period's exact withholdings proportionally across shifts in that period
  * with cent-level reconciliation so every row and the TOTAL footer balance to the penny.
+ *
+ * Also appends a single `SHIFTPAY_SETTINGS,v1,<json>` metadata row so Android and Web share
+ * identical hourly rates, tax rules, deductions, and payroll period settings over Google Drive CSV.
  */
 object CsvBackupCodec {
 
     private const val UTF8_BOM = "\uFEFF"
+    const val SETTINGS_ROW_MARKER = "SHIFTPAY_SETTINGS"
+    const val SETTINGS_SCHEMA_VERSION = "v1"
+
+    private val SETTINGS_JSON = Json {
+        encodeDefaults = true
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
 
     val HEADER_COLUMNS = listOf(
         "Date",
@@ -81,6 +103,7 @@ object CsvBackupCodec {
         )
 
         if (sorted.isEmpty()) {
+            sb.appendLine(buildSettingsRow(settings, payrollSettings))
             return sb.toString()
         }
 
@@ -249,13 +272,14 @@ object CsvBackupCodec {
             escapeCsv("${sorted.size} shifts")
         )
         sb.appendLine(totalRow.joinToString(","))
+        sb.appendLine(buildSettingsRow(settings, payrollSettings))
 
         return sb.toString()
     }
 
     /**
      * Header-aware CSV importer supporting:
-     * - New aligned 22-column layout (v1.11+)
+     * - New aligned 22-column layout (v1.11+) + `SHIFTPAY_SETTINGS,v1,<json>` metadata row (v1.12+)
      * - Legacy 22-column layout (v1.9–v1.10 where Custom Rate Override=13, Notes=14, Shift Start=19, Shift End=20, Location=21)
      * - Legacy 15/19-column layouts (without Shift Start/End/Location)
      * - Headerless CSV rows
@@ -268,6 +292,8 @@ object CsvBackupCodec {
         var headerMap: Map<String, Int>? = null
         val entries = mutableListOf<TimeEntry>()
         var skipped = 0
+        var importedPaySettings: PaySettings? = null
+        var importedPayrollSettings: PayrollPeriodSettings? = null
 
         for (cols in rows) {
             if (cols.all { it.isBlank() }) continue
@@ -281,6 +307,20 @@ object CsvBackupCodec {
                 continue
             }
             if (first.equals("TOTAL", ignoreCase = true)) continue
+
+            // Detect 2-way synced settings metadata row (never counted in skippedRows)
+            if (first.equals(SETTINGS_ROW_MARKER, ignoreCase = true)) {
+                val rawJson = cols.getOrNull(2)?.trim().orEmpty()
+                if (rawJson.isNotEmpty()) {
+                    runCatching {
+                        SETTINGS_JSON.decodeFromString(CsvSyncedSettingsPayload.serializer(), rawJson)
+                    }.onSuccess { decoded ->
+                        importedPaySettings = sanitizePaySettings(decoded.paySettings)
+                        importedPayrollSettings = sanitizePayrollSettings(decoded.payrollPeriodSettings)
+                    }
+                }
+                continue
+            }
 
             val map = headerMap
             val dateIdx = map?.get("date") ?: 0
@@ -357,8 +397,83 @@ object CsvBackupCodec {
             )
         }
 
-        return CsvImportResult(entries = entries, skippedRows = skipped)
+        return CsvImportResult(
+            entries = entries,
+            skippedRows = skipped,
+            importedPaySettings = importedPaySettings,
+            importedPayrollSettings = importedPayrollSettings
+        )
     }
+
+    private fun buildSettingsRow(
+        settings: PaySettings,
+        payrollSettings: PayrollPeriodSettings
+    ): String {
+        val payload = CsvSyncedSettingsPayload(
+            paySettings = settings,
+            payrollPeriodSettings = payrollSettings
+        )
+        val jsonPayload = SETTINGS_JSON.encodeToString(CsvSyncedSettingsPayload.serializer(), payload)
+        return listOf(SETTINGS_ROW_MARKER, SETTINGS_SCHEMA_VERSION, escapeCsv(jsonPayload)).joinToString(",")
+    }
+
+    private fun sanitizePaySettings(raw: PaySettings): PaySettings {
+        return raw.copy(
+            regularHourlyRate = raw.regularHourlyRate.finiteOr(64.0).coerceIn(0.0, 10_000.0),
+            overtimeMultiplier = raw.overtimeMultiplier.finiteOr(1.5).coerceIn(0.0, 10.0),
+            customOvertimeHourlyRate = raw.customOvertimeHourlyRate.finiteOr(96.0).coerceIn(0.0, 20_000.0),
+            nyPflRatePercent = raw.nyPflRatePercent.finiteOr(0.20).coerceIn(0.0, 10.0),
+            extraFederalWithholding = raw.extraFederalWithholding.finiteOr(0.0).coerceIn(0.0, 50_000.0),
+            extraStateWithholding = raw.extraStateWithholding.finiteOr(0.0).coerceIn(0.0, 50_000.0),
+            federalTaxValue = clampDeductionValue(raw.federalTaxValue, raw.federalTaxMode, 12.0),
+            stateTaxValue = clampDeductionValue(raw.stateTaxValue, raw.stateTaxMode, 5.4),
+            localTaxValue = clampDeductionValue(raw.localTaxValue, raw.localTaxMode, 2.5),
+            unionDuesValue = clampDeductionValue(raw.unionDuesValue, raw.unionDuesMode, 2.25),
+            unionCopePerHour = raw.unionCopePerHour.finiteOr(0.02).coerceIn(0.0, 500.0),
+            fsaTransitPreTax = raw.fsaTransitPreTax.finiteOr(0.0).coerceIn(0.0, 10_000.0),
+            traditional401kPercent = raw.traditional401kPercent.finiteOr(1.0).coerceIn(0.0, 100.0),
+            roth401kPercent = raw.roth401kPercent.finiteOr(10.0).coerceIn(0.0, 100.0),
+            payPeriodsPerYear = raw.payPeriodsPerYear.coerceIn(1, 366),
+            customTaxes = raw.customTaxes
+                .filter { it.name.isNotBlank() }
+                .map { tax ->
+                    tax.copy(
+                        name = tax.name.trim(),
+                        value = clampDeductionValue(tax.value, tax.mode, 0.0)
+                    )
+                },
+            customDeductions = raw.customDeductions
+                .filter { it.name.isNotBlank() }
+                .map { ded ->
+                    ded.copy(
+                        name = ded.name.trim(),
+                        value = clampDeductionValue(ded.value, ded.mode, 0.0)
+                    )
+                }
+        )
+    }
+
+    private fun sanitizePayrollSettings(raw: PayrollPeriodSettings): PayrollPeriodSettings {
+        return raw.copy(
+            endDayOfWeek = raw.endDayOfWeek.coerceIn(1, 7),
+            cutoffHour = raw.cutoffHour.coerceIn(0, 23),
+            cutoffMinute = raw.cutoffMinute.coerceIn(0, 59),
+            biWeeklyAnchorEndDateIso = raw.biWeeklyAnchorEndDateIso?.takeIf { PayCalculator.parseDateOrNull(it) != null },
+            customStartDateIso = raw.customStartDateIso?.takeIf { PayCalculator.parseDateOrNull(it) != null },
+            customEndDateIso = raw.customEndDateIso?.takeIf { PayCalculator.parseDateOrNull(it) != null }
+        )
+    }
+
+    private fun clampDeductionValue(value: Double, mode: DeductionMode, fallback: Double): Double {
+        val clean = value.finiteOr(fallback)
+        return when (mode) {
+            DeductionMode.PERCENTAGE -> clean.coerceIn(0.0, 100.0)
+            DeductionMode.FIXED_AMOUNT -> clean.coerceIn(0.0, 100_000.0)
+            DeductionMode.PER_HOUR -> clean.coerceIn(0.0, 5_000.0)
+        }
+    }
+
+    private fun Double.finiteOr(default: Double): Double = if (this.isFinite()) this else default
 
     /**
      * Proportionally allocates [totalCents] across items weighted by [weights] so that

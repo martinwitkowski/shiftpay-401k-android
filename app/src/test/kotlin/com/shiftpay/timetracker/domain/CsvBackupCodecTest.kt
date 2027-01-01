@@ -134,7 +134,7 @@ class CsvBackupCodecTest {
 
         val csv = CsvBackupCodec.exportToCsv(shifts, preset, payrollSettings)
         val lines = csv.removePrefix("\uFEFF").trim().lines()
-        assertEquals(8, lines.size) // 1 header + 6 shifts + 1 TOTAL
+        assertEquals(9, lines.size) // 1 header + 6 shifts + 1 TOTAL + 1 SHIFTPAY_SETTINGS
 
         val expectedHeader = listOf(
             "Date", "Straight Hours", "Overtime Hours", "Regular Rate", "Overtime Rate",
@@ -208,6 +208,9 @@ class CsvBackupCodecTest {
         assertEquals("2294.51", totalCols[16])
         assertEquals("6 shifts", totalCols[21])
 
+        // Row 8 is the SHIFTPAY_SETTINGS,v1,<json> sync row
+        assertTrue(lines[8].startsWith("SHIFTPAY_SETTINGS,v1,"))
+
         // Sum of shift rows matches TOTAL row to the exact penny
         assertEquals(4736.00, sumGross, 0.001)
         assertEquals(47.36, sumTrad, 0.001)
@@ -222,6 +225,101 @@ class CsvBackupCodecTest {
     }
 
     @Test
+    fun roundTripsShiftPaySettingsMetadataRowAlongsideShiftsAndWhenEmpty() {
+        val customPaySettings = PaySettings.fredGellerLocal3Preset().copy(
+            regularHourlyRate = 68.50,
+            useCustomOvertimeRate = true,
+            customOvertimeHourlyRate = 105.0,
+            extraFederalWithholding = 25.0,
+            fsaTransitPreTax = 65.0,
+            customTaxes = listOf(
+                com.shiftpay.timetracker.model.CustomTax(
+                    id = "tax-nj",
+                    name = "NJ State Tax",
+                    value = 2.15,
+                    mode = com.shiftpay.timetracker.model.DeductionMode.PERCENTAGE,
+                    appliesToTaxableWages = true
+                )
+            ),
+            customDeductions = listOf(
+                com.shiftpay.timetracker.model.CustomDeduction(
+                    id = "ded-hra",
+                    name = "HRA Deduction",
+                    value = 45.0,
+                    mode = com.shiftpay.timetracker.model.DeductionMode.FIXED_AMOUNT,
+                    isPreTax = true
+                )
+            )
+        )
+        val customPayrollSettings = com.shiftpay.timetracker.model.PayrollPeriodSettings(
+            cycleType = com.shiftpay.timetracker.model.PayrollCycleType.BI_WEEKLY,
+            endDayOfWeek = 5,
+            cutoffHour = 17,
+            cutoffMinute = 30,
+            biWeeklyAnchorEndDateIso = "2026-12-25"
+        )
+        val shifts = listOf(
+            TimeEntry(dateIso = "2026-12-17", straightHours = 7.0, overtimeHours = 3.0, location = "Hudson Yards", notes = "Panel tie-in")
+        )
+
+        val csv = CsvBackupCodec.exportToCsv(shifts, customPaySettings, customPayrollSettings)
+        assertTrue(csv.contains("\nSHIFTPAY_SETTINGS,v1,"))
+        assertTrue(csv.contains("\"\"paySettings\"\""))
+        assertTrue(csv.contains("\"\"payrollPeriodSettings\"\""))
+
+        val imported = CsvBackupCodec.importFromCsv(csv)
+        assertEquals(0, imported.skippedRows)
+        assertEquals(1, imported.entries.size)
+        assertEquals(customPaySettings, imported.importedPaySettings)
+        assertEquals(customPayrollSettings, imported.importedPayrollSettings)
+
+        // Empty shifts CSV still exports & imports SHIFTPAY_SETTINGS right after header
+        val emptyCsv = CsvBackupCodec.exportToCsv(emptyList(), customPaySettings, customPayrollSettings)
+        val emptyLines = emptyCsv.removePrefix("\uFEFF").trim().lines()
+        assertEquals(2, emptyLines.size)
+        assertTrue(emptyLines[1].startsWith("SHIFTPAY_SETTINGS,v1,"))
+        val importedEmpty = CsvBackupCodec.importFromCsv(emptyCsv)
+        assertEquals(0, importedEmpty.skippedRows)
+        assertTrue(importedEmpty.entries.isEmpty())
+        assertEquals(customPaySettings, importedEmpty.importedPaySettings)
+        assertEquals(customPayrollSettings, importedEmpty.importedPayrollSettings)
+    }
+
+    @Test
+    fun handlesMalformedAndOutOfRangeShiftPaySettingsRowSafelyWithoutSkippingRows() {
+        val malformedCsv = """
+            Date,Straight Hours,Overtime Hours,Regular Rate,Overtime Rate
+            2026-12-17,7.00,2.00,64.00,96.00
+            TOTAL,7.00,2.00,,
+            SHIFTPAY_SETTINGS,v1,"{not valid json"
+        """.trimIndent()
+        val importedMalformed = CsvBackupCodec.importFromCsv(malformedCsv)
+        assertEquals(0, importedMalformed.skippedRows)
+        assertEquals(1, importedMalformed.entries.size)
+        assertNull(importedMalformed.importedPaySettings)
+        assertNull(importedMalformed.importedPayrollSettings)
+
+        val outOfRangeJson = """{"paySettings":{"regularHourlyRate":-50,"traditional401kPercent":150,"roth401kPercent":-10,"payPeriodsPerYear":0,"unknownWebField":true},"payrollPeriodSettings":{"endDayOfWeek":99,"cutoffHour":42,"cutoffMinute":-5}}"""
+        val escapedJson = "\"" + outOfRangeJson.replace("\"", "\"\"") + "\""
+        val clampedCsv = """
+            Date,Straight Hours,Overtime Hours
+            2026-12-17,7.00,0.00
+            SHIFTPAY_SETTINGS,v1,$escapedJson
+        """.trimIndent()
+        val importedClamped = CsvBackupCodec.importFromCsv(clampedCsv)
+        assertEquals(0, importedClamped.skippedRows)
+        val clampedPay = importedClamped.importedPaySettings!!
+        val clampedPayroll = importedClamped.importedPayrollSettings!!
+        assertEquals(0.0, clampedPay.regularHourlyRate, 0.001)
+        assertEquals(100.0, clampedPay.traditional401kPercent, 0.001)
+        assertEquals(0.0, clampedPay.roth401kPercent, 0.001)
+        assertEquals(1, clampedPay.payPeriodsPerYear)
+        assertEquals(7, clampedPayroll.endDayOfWeek)
+        assertEquals(23, clampedPayroll.cutoffHour)
+        assertEquals(0, clampedPayroll.cutoffMinute)
+    }
+
+    @Test
     fun importsLegacy22ColumnAndLegacy19ColumnCsvBackupsCleanly() {
         val legacy22Csv = """
             Date,Straight Hours,Overtime Hours,Regular Rate,Overtime Rate,Straight Pay,Overtime Pay,Gross Pay,Traditional 401k,Roth 401k,Federal Tax,Local Tax,Est Net Pay,Custom Rate Override,Notes,NY State Tax,FICA & NY Statutory,Union Dues,Other Deductions,Shift Start,Shift End,Location
@@ -232,6 +330,8 @@ class CsvBackupCodecTest {
         val imported22 = CsvBackupCodec.importFromCsv(legacy22Csv)
         assertEquals(0, imported22.skippedRows)
         assertEquals(1, imported22.entries.size)
+        assertNull(imported22.importedPaySettings)
+        assertNull(imported22.importedPayrollSettings)
         val e22 = imported22.entries.first()
         assertEquals("2026-12-17", e22.dateIso)
         assertEquals(7.0, e22.straightHours, 0.01)
@@ -251,6 +351,8 @@ class CsvBackupCodecTest {
         val imported19 = CsvBackupCodec.importFromCsv(legacy19Csv)
         assertEquals(0, imported19.skippedRows)
         assertEquals(1, imported19.entries.size)
+        assertNull(imported19.importedPaySettings)
+        assertNull(imported19.importedPayrollSettings)
         val e19 = imported19.entries.first()
         assertEquals("2026-12-18", e19.dateIso)
         assertEquals(7.0, e19.straightHours, 0.01)

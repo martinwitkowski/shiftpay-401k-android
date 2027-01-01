@@ -347,6 +347,44 @@ class PayCalculatorTest {
         assertTrue(decoded.customTaxes.isEmpty())
     }
 
+    @Test
+    fun autoCleansCorruptedLegacyGapDeductionAndRestoresFredGellerTakeHome() {
+        val shifts = listOf(
+            TimeEntry(dateIso = "2026-12-17", straightHours = 7.0, overtimeHours = 5.0),
+            TimeEntry(dateIso = "2026-12-18", straightHours = 7.0, overtimeHours = 5.0),
+            TimeEntry(dateIso = "2026-12-19", straightHours = 0.0, overtimeHours = 8.0),
+            TimeEntry(dateIso = "2026-12-21", straightHours = 7.0, overtimeHours = 4.0),
+            TimeEntry(dateIso = "2026-12-22", straightHours = 7.0, overtimeHours = 4.0),
+            TimeEntry(dateIso = "2026-12-23", straightHours = 7.0, overtimeHours = 0.0)
+        )
+        val corruptedSettings = PaySettings.fredGellerLocal3Preset().copy(
+            customDeductions = listOf(
+                CustomDeduction(
+                    name = "Other Paycheck Deductions",
+                    value = 62.01,
+                    mode = DeductionMode.PERCENTAGE,
+                    isPreTax = false
+                )
+            )
+        )
+
+        val brokenSummary = PayCalculator.calculatePeriodSummary(shifts, corruptedSettings)
+        assertTrue(brokenSummary.totalDeductions > brokenSummary.grossPay)
+        assertEquals(0.0, brokenSummary.netPay, 0.01)
+
+        val corruptedState = com.shiftpay.timetracker.model.AppStateData(
+            entries = shifts,
+            paySettings = corruptedSettings
+        )
+        val (cleanedState, toast) = com.shiftpay.timetracker.ui.ShiftPayViewModel.cleanCorruptedLegacyGapDeduction(corruptedState)
+        assertTrue(toast != null && toast.contains("Other Paycheck Deductions"))
+        assertTrue(cleanedState.paySettings.customDeductions.isEmpty())
+
+        val restoredSummary = PayCalculator.calculatePeriodSummary(shifts, cleanedState.paySettings)
+        assertEquals(4_736.00, restoredSummary.grossPay, 0.01)
+        assertEquals(2_294.51, restoredSummary.netPay, 0.01)
+    }
+
     companion object {
         private val TEST_JSON = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
     }

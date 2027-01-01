@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -45,8 +46,11 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -145,6 +149,8 @@ fun TimeTrackerTab(
     onUpdateEntryQuickDetails: (String, String, String) -> Unit,
     onDeleteEntry: (String) -> Unit,
     onOpenScanCheck: () -> Unit,
+    onApplyFredGellerPreset: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showEditor by remember { mutableStateOf(false) }
@@ -320,7 +326,9 @@ fun TimeTrackerTab(
                 PaySummaryHeroCard(
                     summary = uiState.periodSummary,
                     settings = uiState.paySettings,
-                    periodLabel = periodHeader
+                    periodLabel = periodHeader,
+                    onApplyFredGellerPreset = onApplyFredGellerPreset,
+                    onOpenSettings = onOpenSettings
                 )
             }
 
@@ -696,7 +704,9 @@ private fun PayrollPeriodBar(
 private fun PaySummaryHeroCard(
     summary: PeriodPaySummary,
     settings: PaySettings,
-    periodLabel: String
+    periodLabel: String,
+    onApplyFredGellerPreset: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     var showDeductionBreakdown by remember { mutableStateOf(true) }
     val darkTheme = isSystemInDarkTheme()
@@ -825,6 +835,136 @@ private fun PaySummaryHeroCard(
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+                }
+
+                // Diagnostic warning banner when Total Deductions >= Gross Pay (Take-Home clamped to $0.00)
+                if (summary.grossPay > 0.0 && summary.totalDeductions >= summary.grossPay) {
+                    val topExcessItems = remember(summary) {
+                        buildList {
+                            if (summary.federalTaxAmount > 0.01) add("Federal Tax" to summary.federalTaxAmount)
+                            if (summary.stateTaxAmount > 0.01) add("NY State Tax" to summary.stateTaxAmount)
+                            if (summary.localTaxAmount > 0.01) add("Local Tax" to summary.localTaxAmount)
+                            val fica = summary.socialSecurityAmount + summary.medicareAmount
+                            if (fica > 0.01) add("Social Security & Medicare" to fica)
+                            val nyStat = summary.nyPflAmount + summary.nySdiAmount
+                            if (nyStat > 0.01) {
+                                add((if (summary.nySdiAmount > 0.01) "NY PFL & SDI" else "NY PFL") to nyStat)
+                            }
+                            summary.itemizedCustomTaxes.forEach { tax ->
+                                if (tax.amount > 0.01) add(tax.name to tax.amount)
+                            }
+                            if (summary.traditional401kAmount > 0.01) add("Traditional 401(k)" to summary.traditional401kAmount)
+                            if (summary.roth401kAmount > 0.01) add("Roth 401(k)" to summary.roth401kAmount)
+                            val baseUnion = (summary.unionDuesAmount - summary.unionCopeAmount).coerceAtLeast(0.0)
+                            if (baseUnion > 0.01) add("Union Dues" to baseUnion)
+                            if (summary.unionCopeAmount > 0.01) add("Union COPE" to summary.unionCopeAmount)
+                            if (summary.fsaTransitAmount > 0.01) add("FSA Transit" to summary.fsaTransitAmount)
+                            summary.itemizedCustomDeductions.forEach { ded ->
+                                if (ded.amount > 0.01) add(ded.name to ded.amount)
+                            }
+                        }.sortedByDescending { it.second }.take(3)
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        border = BorderStroke(1.dp, negativeColor.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WarningAmber,
+                                    contentDescription = null,
+                                    tint = negativeColor,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .padding(top = 1.dp)
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Deductions (${Formatters.currency(summary.totalDeductions)}) exceed Gross Pay (${Formatters.currency(summary.grossPay)}), so Estimated Take-Home is \$0.00.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    if (topExcessItems.isNotEmpty()) {
+                                        val topSummary = topExcessItems.joinToString(", ") { (label, amount) ->
+                                            "$label (${Formatters.currency(amount)})"
+                                        }
+                                        Text(
+                                            text = "Largest items: $topSummary",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = onApplyFredGellerPreset,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoFixHigh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Apply Local 3 Preset",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenSettings,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.5f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Open Settings",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }

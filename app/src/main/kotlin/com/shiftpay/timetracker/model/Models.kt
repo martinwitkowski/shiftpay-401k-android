@@ -9,7 +9,8 @@ const val MAX_SHIFT_LOCATION_LENGTH = 100
 @Serializable
 enum class DeductionMode {
     PERCENTAGE,
-    FIXED_AMOUNT
+    FIXED_AMOUNT,
+    PER_HOUR
 }
 
 @Serializable
@@ -137,17 +138,19 @@ data class RecurringShiftSettings(
 
 @Serializable
 data class PaySettings(
-    val regularHourlyRate: Double = 28.0,
+    val regularHourlyRate: Double = 64.0,
     val overtimeMultiplier: Double = 1.5,
     val useCustomOvertimeRate: Boolean = false,
-    val customOvertimeHourlyRate: Double = 42.0,
+    val customOvertimeHourlyRate: Double = 96.0,
 
-    // Tax calculation engine (defaults to 2026 Progressive Federal + NY brackets for accurate OT scaling)
+    // Tax calculation engine (defaults to 2026 Progressive Federal + NY/NYC brackets for accurate OT scaling)
     val taxCalculationMode: TaxCalculationMode = TaxCalculationMode.PROGRESSIVE_NY_FEDERAL,
     val filingStatus: FilingStatus = FilingStatus.SINGLE,
     val nyLocalTaxType: NyLocalTaxType = NyLocalTaxType.NYC_RESIDENT,
     val includeFicaTaxes: Boolean = true,
-    val includeNyStatutoryTaxes: Boolean = true, // NY PFL (0.432%) + NY SDI ($0.60/wk cap)
+    val includeNyStatutoryTaxes: Boolean = true, // NY PFL (configurable %, default 0.20%) + optional NY SDI ($0.60/wk cap)
+    val nyPflRatePercent: Double = 0.20,
+    val includeNySdi: Boolean = false,
     val extraFederalWithholding: Double = 0.0,
     val extraStateWithholding: Double = 0.0,
 
@@ -162,17 +165,21 @@ data class PaySettings(
     // Additional paycheck taxes (NY SUI, NJ State Tax, Transit/MCTMT, Additional Medicare, etc.)
     val customTaxes: List<CustomTax> = emptyList(),
 
-    // Union dues (auto-filled by paycheck scanner or edited manually)
-    val unionDuesValue: Double = 0.0,
+    // Union dues & COPE (auto-filled by paycheck scanner or edited manually)
+    val unionDuesValue: Double = 2.25,
     val unionDuesMode: DeductionMode = DeductionMode.PERCENTAGE,
+    val unionCopePerHour: Double = 0.02,
+
+    // Optional pre-tax FSA Transit per paycheck (reduces Federal, NY/NYC & FICA taxable wages)
+    val fsaTransitPreTax: Double = 0.0,
 
     // Additional paycheck deductions (Health, Dental, Vision, Annuity, Vacation Fund, etc.)
     val customDeductions: List<CustomDeduction> = emptyList(),
 
     // 401(k) deductions
-    val contribution401kType: Contribution401kType = Contribution401kType.TRADITIONAL,
-    val traditional401kPercent: Double = 6.0,
-    val roth401kPercent: Double = 0.0,
+    val contribution401kType: Contribution401kType = Contribution401kType.SPLIT,
+    val traditional401kPercent: Double = 1.0,
+    val roth401kPercent: Double = 10.0,
     val payPeriodsPerYear: Int = 52
 ) {
     val effectiveOvertimeRate: Double
@@ -198,6 +205,32 @@ data class PaySettings(
 
     val totalActive401kPercent: Double
         get() = (activeTraditional401kPercent + activeRoth401kPercent).coerceIn(0.0, 100.0)
+
+    companion object {
+        fun fredGellerLocal3Preset(): PaySettings = PaySettings(
+            regularHourlyRate = 64.0,
+            overtimeMultiplier = 1.5,
+            useCustomOvertimeRate = false,
+            customOvertimeHourlyRate = 96.0,
+            taxCalculationMode = TaxCalculationMode.PROGRESSIVE_NY_FEDERAL,
+            filingStatus = FilingStatus.SINGLE,
+            nyLocalTaxType = NyLocalTaxType.NYC_RESIDENT,
+            includeFicaTaxes = true,
+            includeNyStatutoryTaxes = true,
+            nyPflRatePercent = 0.20,
+            includeNySdi = false,
+            extraFederalWithholding = 0.0,
+            extraStateWithholding = 0.0,
+            unionDuesValue = 2.25,
+            unionDuesMode = DeductionMode.PERCENTAGE,
+            unionCopePerHour = 0.02,
+            fsaTransitPreTax = 0.0,
+            contribution401kType = Contribution401kType.SPLIT,
+            traditional401kPercent = 1.0,
+            roth401kPercent = 10.0,
+            payPeriodsPerYear = 52
+        )
+    }
 }
 
 @Serializable

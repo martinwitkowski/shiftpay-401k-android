@@ -11,8 +11,8 @@ android {
     applicationId = "com.shiftpay.timetracker"
     minSdk = 26
     targetSdk = 36
-    versionCode = 13
-    versionName = "1.10.0"
+    versionCode = 14
+    versionName = "1.11.0"
   }
 
   buildTypes {

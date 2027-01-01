@@ -1,8 +1,11 @@
 package com.shiftpay.timetracker.domain
 
 import com.shiftpay.timetracker.model.PaySettings
+import com.shiftpay.timetracker.model.PayrollPeriodSettings
 import com.shiftpay.timetracker.model.TimeEntry
+import java.time.LocalDateTime
 import java.util.Locale
+import kotlin.math.roundToLong
 
 data class CsvImportResult(
     val entries: List<TimeEntry>,
@@ -11,6 +14,11 @@ data class CsvImportResult(
 
 /**
  * RFC-4180 compliant CSV serializer & importer compatible with Microsoft Excel and Google Sheets.
+ *
+ * Groups shifts into their real payroll periods (using [PayrollPeriodSettings]) so progressive
+ * Federal/NY/NYC brackets and statutory deductions reflect actual weekly/bi-weekly paychecks,
+ * then allocates each period's exact withholdings proportionally across shifts in that period
+ * with cent-level reconciliation so every row and the TOTAL footer balance to the penny.
  */
 object CsvBackupCodec {
 
@@ -28,20 +36,40 @@ object CsvBackupCodec {
         "Traditional 401k",
         "Roth 401k",
         "Federal Tax",
-        "Local Tax",
-        "Est Net Pay",
-        "Custom Rate Override",
-        "Notes",
         "NY State Tax",
+        "Local Tax",
         "FICA & NY Statutory",
         "Union Dues",
         "Other Deductions",
+        "Est Net Pay",
+        "Custom Rate Override",
         "Shift Start",
         "Shift End",
-        "Location"
+        "Location",
+        "Notes"
     )
 
-    fun exportToCsv(entries: List<TimeEntry>, settings: PaySettings): String {
+    private data class AllocatedRowCents(
+        val breakdown: EntryPayBreakdown,
+        val straightPayCents: Long,
+        val overtimePayCents: Long,
+        val grossPayCents: Long,
+        val trad401kCents: Long,
+        val roth401kCents: Long,
+        val federalTaxCents: Long,
+        val stateTaxCents: Long,
+        val localTaxCents: Long,
+        val statutoryCents: Long,
+        val unionDuesCents: Long,
+        val otherDeductionsCents: Long,
+        val estNetPayCents: Long
+    )
+
+    fun exportToCsv(
+        entries: List<TimeEntry>,
+        settings: PaySettings,
+        payrollSettings: PayrollPeriodSettings = PayrollPeriodSettings()
+    ): String {
         val sb = StringBuilder()
         sb.append(UTF8_BOM)
         sb.appendLine(HEADER_COLUMNS.joinToString(","))
@@ -52,137 +80,267 @@ object CsvBackupCodec {
                 .thenBy { it.shiftEndTimeMinutes ?: Int.MAX_VALUE }
         )
 
+        if (sorted.isEmpty()) {
+            return sb.toString()
+        }
+
+        // Group shifts into real payroll periods so progressive brackets & statutory taxes match paychecks
+        val periodGroups = sorted.indices.groupBy { idx ->
+            val entry = sorted[idx]
+            val dt = PayrollPeriodCalculator.effectiveEntryDateTime(entry, payrollSettings)
+                ?: LocalDateTime.now()
+            val window = PayrollPeriodCalculator.resolveWindow(payrollSettings, periodOffset = 0, now = dt)
+            window.endDateTime.toLocalDate().toString()
+        }
+
+        val allocatedByIndex = arrayOfNulls<AllocatedRowCents>(sorted.size)
+
+        for (groupIndices in periodGroups.values) {
+            val groupEntries = groupIndices.map { sorted[it] }
+            val breakdowns = groupEntries.map { PayCalculator.calculateEntryBreakdown(it, settings) }
+            val straightCentsList = breakdowns.map { toCents(it.straightPay) }
+            val otCentsList = breakdowns.map { toCents(it.overtimePay) }
+            val grossCentsList = groupEntries.indices.map { i -> straightCentsList[i] + otCentsList[i] }
+
+            val periodSummary = PayCalculator.calculatePeriodSummary(groupEntries, settings)
+            val weights = grossCentsList.map { it.toDouble() }
+
+            val periodTrad401kCents = toCents(periodSummary.traditional401kAmount)
+            val periodRoth401kCents = toCents(periodSummary.roth401kAmount)
+            val periodFedTaxCents = toCents(periodSummary.federalTaxAmount)
+            val periodStateTaxCents = toCents(periodSummary.stateTaxAmount)
+            val periodLocalTaxCents = toCents(periodSummary.localTaxAmount)
+            // Sum each statutory component rounded to cents (matches real paycheck line-item rounding)
+            val periodStatutoryCents = toCents(periodSummary.socialSecurityAmount) +
+                toCents(periodSummary.medicareAmount) +
+                toCents(periodSummary.nyPflAmount) +
+                toCents(periodSummary.nySdiAmount)
+            val periodUnionCents = toCents(periodSummary.unionDuesAmount)
+            val periodOtherCents = toCents(
+                periodSummary.preTaxCustomDeductionsAmount +
+                    periodSummary.postTaxCustomDeductionsAmount +
+                    periodSummary.customTaxesAmount
+            )
+
+            val tradAlloc = allocateCents(periodTrad401kCents, weights)
+            val rothAlloc = allocateCents(periodRoth401kCents, weights)
+            val fedAlloc = allocateCents(periodFedTaxCents, weights)
+            val stateAlloc = allocateCents(periodStateTaxCents, weights)
+            val localAlloc = allocateCents(periodLocalTaxCents, weights)
+            val statAlloc = allocateCents(periodStatutoryCents, weights)
+            val unionAlloc = allocateCents(periodUnionCents, weights)
+            val otherAlloc = allocateCents(periodOtherCents, weights)
+
+            for (localIdx in groupIndices.indices) {
+                val sortedIdx = groupIndices[localIdx]
+                val grossCents = grossCentsList[localIdx]
+                val totalRowWithholdings = tradAlloc[localIdx] +
+                    rothAlloc[localIdx] +
+                    fedAlloc[localIdx] +
+                    stateAlloc[localIdx] +
+                    localAlloc[localIdx] +
+                    statAlloc[localIdx] +
+                    unionAlloc[localIdx] +
+                    otherAlloc[localIdx]
+                val netCents = (grossCents - totalRowWithholdings).coerceAtLeast(0L)
+
+                allocatedByIndex[sortedIdx] = AllocatedRowCents(
+                    breakdown = breakdowns[localIdx],
+                    straightPayCents = straightCentsList[localIdx],
+                    overtimePayCents = otCentsList[localIdx],
+                    grossPayCents = grossCents,
+                    trad401kCents = tradAlloc[localIdx],
+                    roth401kCents = rothAlloc[localIdx],
+                    federalTaxCents = fedAlloc[localIdx],
+                    stateTaxCents = stateAlloc[localIdx],
+                    localTaxCents = localAlloc[localIdx],
+                    statutoryCents = statAlloc[localIdx],
+                    unionDuesCents = unionAlloc[localIdx],
+                    otherDeductionsCents = otherAlloc[localIdx],
+                    estNetPayCents = netCents
+                )
+            }
+        }
+
         var sumStraightHrs = 0.0
         var sumOtHrs = 0.0
-        var sumStraightPay = 0.0
-        var sumOtPay = 0.0
-        var sumGross = 0.0
-        var sumTrad401k = 0.0
-        var sumRoth401k = 0.0
-        var sumFedTax = 0.0
-        var sumStateTax = 0.0
-        var sumLocalTax = 0.0
-        var sumStatutory = 0.0
-        var sumUnion = 0.0
-        var sumOther = 0.0
-        var sumNet = 0.0
+        var sumStraightPayCents = 0L
+        var sumOtPayCents = 0L
+        var sumGrossCents = 0L
+        var sumTrad401kCents = 0L
+        var sumRoth401kCents = 0L
+        var sumFedTaxCents = 0L
+        var sumStateTaxCents = 0L
+        var sumLocalTaxCents = 0L
+        var sumStatutoryCents = 0L
+        var sumUnionCents = 0L
+        var sumOtherCents = 0L
+        var sumNetCents = 0L
 
-        for (entry in sorted) {
-            val dayBreakdown = PayCalculator.calculateEntryBreakdown(entry, settings)
-            val daySummary = PayCalculator.calculatePeriodSummary(listOf(entry), settings)
+        for (idx in sorted.indices) {
+            val entry = sorted[idx]
+            val alloc = allocatedByIndex[idx] ?: continue
             val hasCustomRate = entry.customRegularRate != null || entry.customOvertimeRate != null
-            val statutory = daySummary.socialSecurityAmount + daySummary.medicareAmount +
-                daySummary.nyPflAmount + daySummary.nySdiAmount
-            val other = daySummary.preTaxCustomDeductionsAmount + daySummary.postTaxCustomDeductionsAmount
 
             sumStraightHrs += entry.straightHours.coerceAtLeast(0.0)
             sumOtHrs += entry.overtimeHours.coerceAtLeast(0.0)
-            sumStraightPay += dayBreakdown.straightPay
-            sumOtPay += dayBreakdown.overtimePay
-            sumGross += daySummary.grossPay
-            sumTrad401k += daySummary.traditional401kAmount
-            sumRoth401k += daySummary.roth401kAmount
-            sumFedTax += daySummary.federalTaxAmount
-            sumStateTax += daySummary.stateTaxAmount
-            sumLocalTax += daySummary.localTaxAmount
-            sumStatutory += statutory
-            sumUnion += daySummary.unionDuesAmount
-            sumOther += other
-            sumNet += daySummary.netPay
+            sumStraightPayCents += alloc.straightPayCents
+            sumOtPayCents += alloc.overtimePayCents
+            sumGrossCents += alloc.grossPayCents
+            sumTrad401kCents += alloc.trad401kCents
+            sumRoth401kCents += alloc.roth401kCents
+            sumFedTaxCents += alloc.federalTaxCents
+            sumStateTaxCents += alloc.stateTaxCents
+            sumLocalTaxCents += alloc.localTaxCents
+            sumStatutoryCents += alloc.statutoryCents
+            sumUnionCents += alloc.unionDuesCents
+            sumOtherCents += alloc.otherDeductionsCents
+            sumNetCents += alloc.estNetPayCents
 
             val row = listOf(
                 escapeCsv(entry.dateIso),
                 fmt2(entry.straightHours),
                 fmt2(entry.overtimeHours),
-                fmt2(dayBreakdown.effectiveRegularRate),
-                fmt2(dayBreakdown.effectiveOvertimeRate),
-                fmt2(dayBreakdown.straightPay),
-                fmt2(dayBreakdown.overtimePay),
-                fmt2(daySummary.grossPay),
-                fmt2(daySummary.traditional401kAmount),
-                fmt2(daySummary.roth401kAmount),
-                fmt2(daySummary.federalTaxAmount),
-                fmt2(daySummary.localTaxAmount),
-                fmt2(daySummary.netPay),
+                fmt2(alloc.breakdown.effectiveRegularRate),
+                fmt2(alloc.breakdown.effectiveOvertimeRate),
+                fmtCents(alloc.straightPayCents),
+                fmtCents(alloc.overtimePayCents),
+                fmtCents(alloc.grossPayCents),
+                fmtCents(alloc.trad401kCents),
+                fmtCents(alloc.roth401kCents),
+                fmtCents(alloc.federalTaxCents),
+                fmtCents(alloc.stateTaxCents),
+                fmtCents(alloc.localTaxCents),
+                fmtCents(alloc.statutoryCents),
+                fmtCents(alloc.unionDuesCents),
+                fmtCents(alloc.otherDeductionsCents),
+                fmtCents(alloc.estNetPayCents),
                 if (hasCustomRate) "YES" else "NO",
-                escapeCsv(entry.notes),
-                fmt2(daySummary.stateTaxAmount),
-                fmt2(statutory),
-                fmt2(daySummary.unionDuesAmount),
-                fmt2(other),
                 formatCsvTime(entry.shiftStartTimeMinutes),
                 formatCsvTime(entry.shiftEndTimeMinutes),
-                escapeCsv(entry.location)
+                escapeCsv(entry.location),
+                escapeCsv(entry.notes)
             )
             sb.appendLine(row.joinToString(","))
         }
 
-        if (sorted.isNotEmpty()) {
-            val totalRow = listOf(
-                "TOTAL",
-                fmt2(sumStraightHrs),
-                fmt2(sumOtHrs),
-                "",
-                "",
-                fmt2(sumStraightPay),
-                fmt2(sumOtPay),
-                fmt2(sumGross),
-                fmt2(sumTrad401k),
-                fmt2(sumRoth401k),
-                fmt2(sumFedTax),
-                fmt2(sumLocalTax),
-                fmt2(sumNet),
-                "",
-                escapeCsv("${sorted.size} shifts"),
-                fmt2(sumStateTax),
-                fmt2(sumStatutory),
-                fmt2(sumUnion),
-                fmt2(sumOther),
-                "",
-                "",
-                ""
-            )
-            sb.appendLine(totalRow.joinToString(","))
-        }
+        val totalRow = listOf(
+            "TOTAL",
+            fmt2(sumStraightHrs),
+            fmt2(sumOtHrs),
+            "",
+            "",
+            fmtCents(sumStraightPayCents),
+            fmtCents(sumOtPayCents),
+            fmtCents(sumGrossCents),
+            fmtCents(sumTrad401kCents),
+            fmtCents(sumRoth401kCents),
+            fmtCents(sumFedTaxCents),
+            fmtCents(sumStateTaxCents),
+            fmtCents(sumLocalTaxCents),
+            fmtCents(sumStatutoryCents),
+            fmtCents(sumUnionCents),
+            fmtCents(sumOtherCents),
+            fmtCents(sumNetCents),
+            "",
+            "",
+            "",
+            "",
+            escapeCsv("${sorted.size} shifts")
+        )
+        sb.appendLine(totalRow.joinToString(","))
 
         return sb.toString()
     }
 
+    /**
+     * Header-aware CSV importer supporting:
+     * - New aligned 22-column layout (v1.11+)
+     * - Legacy 22-column layout (v1.9–v1.10 where Custom Rate Override=13, Notes=14, Shift Start=19, Shift End=20, Location=21)
+     * - Legacy 15/19-column layouts (without Shift Start/End/Location)
+     * - Headerless CSV rows
+     */
     fun importFromCsv(rawCsv: String): CsvImportResult {
         val cleaned = rawCsv.removePrefix(UTF8_BOM)
         val rows = parseCsvRecords(cleaned)
         if (rows.isEmpty()) return CsvImportResult(emptyList(), 0)
 
+        var headerMap: Map<String, Int>? = null
         val entries = mutableListOf<TimeEntry>()
         var skipped = 0
 
-        for ((index, cols) in rows.withIndex()) {
+        for (cols in rows) {
             if (cols.all { it.isBlank() }) continue
             val first = cols.firstOrNull()?.trim().orEmpty()
-            // Skip header or TOTAL footer rows
-            if (index == 0 && first.equals("Date", ignoreCase = true)) continue
+
+            // Detect and map header row (first non-blank row starting with "Date")
+            if (headerMap == null && entries.isEmpty() && first.equals("Date", ignoreCase = true)) {
+                headerMap = cols.mapIndexed { idx, name ->
+                    name.trim().lowercase(Locale.US) to idx
+                }.toMap()
+                continue
+            }
             if (first.equals("TOTAL", ignoreCase = true)) continue
 
-            val parsedDate = PayCalculator.parseDateOrNull(first)
+            val map = headerMap
+            val dateIdx = map?.get("date") ?: 0
+            val straightIdx = map?.get("straight hours") ?: 1
+            val otIdx = map?.get("overtime hours") ?: 2
+            val regRateIdx = map?.get("regular rate") ?: 3
+            val otRateIdx = map?.get("overtime rate") ?: 4
+
+            val dateStr = cols.getOrNull(dateIdx)?.trim().orEmpty()
+            val parsedDate = PayCalculator.parseDateOrNull(dateStr)
             if (parsedDate == null || cols.size < 3) {
                 skipped++
                 continue
             }
 
-            val straightHours = cols.getOrNull(1)?.trim()?.toDoubleOrNull()
-            val overtimeHours = cols.getOrNull(2)?.trim()?.toDoubleOrNull()
+            val straightHours = cols.getOrNull(straightIdx)?.trim()?.toDoubleOrNull()
+            val overtimeHours = cols.getOrNull(otIdx)?.trim()?.toDoubleOrNull()
             if (straightHours == null || overtimeHours == null) {
                 skipped++
                 continue
             }
 
-            val customOverride = cols.getOrNull(13)?.trim().equals("YES", ignoreCase = true)
-            val customReg = if (customOverride) cols.getOrNull(3)?.trim()?.toDoubleOrNull() else null
-            val customOt = if (customOverride) cols.getOrNull(4)?.trim()?.toDoubleOrNull() else null
-            val notes = cols.getOrNull(14)?.trim().orEmpty()
-            val shiftStart = parseCsvTime(cols.getOrNull(19))
-            val shiftEnd = parseCsvTime(cols.getOrNull(20))
-            val location = cols.getOrNull(21)?.trim().orEmpty()
+            val customOverrideIdx: Int?
+            val notesIdx: Int?
+            val shiftStartIdx: Int?
+            val shiftEndIdx: Int?
+            val locationIdx: Int?
+
+            if (map != null) {
+                customOverrideIdx = map["custom rate override"]
+                notesIdx = map["notes"]
+                shiftStartIdx = map["shift start"]
+                shiftEndIdx = map["shift end"]
+                locationIdx = map["location"]
+            } else {
+                // Headerless fallback: detect new layout (col 17 = YES/NO) vs legacy layout (col 13 = YES/NO)
+                val col17 = cols.getOrNull(17)?.trim()
+                val isNewLayout = col17.equals("YES", ignoreCase = true) || col17.equals("NO", ignoreCase = true)
+                if (isNewLayout) {
+                    customOverrideIdx = 17
+                    shiftStartIdx = 18
+                    shiftEndIdx = 19
+                    locationIdx = 20
+                    notesIdx = 21
+                } else {
+                    customOverrideIdx = 13
+                    notesIdx = 14
+                    shiftStartIdx = 19
+                    shiftEndIdx = 20
+                    locationIdx = 21
+                }
+            }
+
+            val customOverride = customOverrideIdx?.let { cols.getOrNull(it)?.trim().equals("YES", ignoreCase = true) } == true
+            val customReg = if (customOverride) cols.getOrNull(regRateIdx)?.trim()?.toDoubleOrNull() else null
+            val customOt = if (customOverride) cols.getOrNull(otRateIdx)?.trim()?.toDoubleOrNull() else null
+            val notes = notesIdx?.let { cols.getOrNull(it)?.trim() }.orEmpty()
+            val shiftStart = shiftStartIdx?.let { parseCsvTime(cols.getOrNull(it)) }
+            val shiftEnd = shiftEndIdx?.let { parseCsvTime(cols.getOrNull(it)) }
+            val location = locationIdx?.let { cols.getOrNull(it)?.trim() }.orEmpty()
 
             entries.add(
                 TimeEntry(
@@ -200,6 +358,52 @@ object CsvBackupCodec {
         }
 
         return CsvImportResult(entries = entries, skippedRows = skipped)
+    }
+
+    /**
+     * Proportionally allocates [totalCents] across items weighted by [weights] so that
+     * the sum of allocated cents equals [totalCents] exactly, placing any 1-cent rounding
+     * remainder on the last positive-weight item.
+     */
+    private fun allocateCents(totalCents: Long, weights: List<Double>): LongArray {
+        val result = LongArray(weights.size)
+        if (weights.isEmpty() || totalCents == 0L) return result
+
+        val totalWeight = weights.sumOf { it.coerceAtLeast(0.0) }
+        val lastPositiveIdx = weights.indexOfLast { it > 0.0 }
+        if (totalWeight <= 0.0 || lastPositiveIdx < 0) {
+            result[weights.lastIndex] = totalCents
+            return result
+        }
+
+        var allocatedSoFar = 0L
+        for (i in weights.indices) {
+            if (i == lastPositiveIdx) continue
+            val w = weights[i].coerceAtLeast(0.0)
+            if (w <= 0.0) {
+                result[i] = 0L
+            } else {
+                val share = ((totalCents.toDouble() * w) / totalWeight).roundToLong()
+                result[i] = share
+                allocatedSoFar += share
+            }
+        }
+        result[lastPositiveIdx] = totalCents - allocatedSoFar
+        return result
+    }
+
+    private fun toCents(amount: Double): Long = (amount * 100.0).roundToLong()
+
+    private fun fmtCents(cents: Long): String {
+        val neg = cents < 0L
+        val absCents = if (neg) -cents else cents
+        val dollars = absCents / 100L
+        val rem = absCents % 100L
+        return if (neg) {
+            "-%d.%02d".format(Locale.US, dollars, rem)
+        } else {
+            "%d.%02d".format(Locale.US, dollars, rem)
+        }
     }
 
     private fun fmt2(value: Double): String = "%.2f".format(Locale.US, value)

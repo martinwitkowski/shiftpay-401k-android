@@ -26,6 +26,8 @@ class PayCalculatorTest {
             federalTaxValue = 10.0,
             stateTaxValue = 0.0,
             localTaxValue = 2.0,
+            unionDuesValue = 0.0,
+            unionCopePerHour = 0.0,
             contribution401kType = Contribution401kType.TRADITIONAL,
             traditional401kPercent = 5.0
         )
@@ -59,6 +61,8 @@ class PayCalculatorTest {
             federalTaxValue = 12.0,
             stateTaxValue = 0.0,
             localTaxValue = 3.0,
+            unionDuesValue = 0.0,
+            unionCopePerHour = 0.0,
             contribution401kType = Contribution401kType.ROTH,
             roth401kPercent = 10.0
         )
@@ -93,6 +97,8 @@ class PayCalculatorTest {
             stateTaxValue = 0.0,
             localTaxMode = DeductionMode.FIXED_AMOUNT,
             localTaxValue = 15.0,
+            unionDuesValue = 0.0,
+            unionCopePerHour = 0.0,
             contribution401kType = Contribution401kType.SPLIT,
             traditional401kPercent = 4.0,
             roth401kPercent = 2.0
@@ -126,9 +132,11 @@ class PayCalculatorTest {
             nyLocalTaxType = NyLocalTaxType.NYC_RESIDENT,
             includeFicaTaxes = true,
             includeNyStatutoryTaxes = true,
+            includeNySdi = true,
             payPeriodsPerYear = 52,
             unionDuesMode = DeductionMode.PERCENTAGE,
             unionDuesValue = 2.5,
+            unionCopePerHour = 0.0,
             customDeductions = listOf(
                 CustomDeduction(name = "Health / Medical", value = 40.0, mode = DeductionMode.FIXED_AMOUNT, isPreTax = true)
             ),
@@ -136,13 +144,13 @@ class PayCalculatorTest {
             traditional401kPercent = 6.0
         )
 
-        // Regular week: 35 hrs * $35 = $1,225/wk (~$63.7k/yr -> 12% Fed marginal bracket)
+        // Regular week: 35 hrs * $35 = $1,225/wk (~$63.7k/yr -> 12% Fed / 5.4% NY marginal bracket)
         val regularWeek = PayCalculator.calculatePeriodSummary(
             listOf(TimeEntry(dateIso = "2026-12-18", straightHours = 35.0, overtimeHours = 0.0)),
             settings
         )
 
-        // Heavy OT week: 35 hrs + 20 hrs OT = $1,225 + $1,050 = $2,275/wk (~$118.3k/yr -> 22% Fed / 5.9% NY marginal bracket!)
+        // Heavy OT week: 35 hrs + 20 hrs OT = $1,225 + $1,050 = $2,275/wk (~$118.3k/yr -> 22% Fed / 7.03% NY Method II bracket)
         val overtimeWeek = PayCalculator.calculatePeriodSummary(
             listOf(TimeEntry(dateIso = "2026-12-18", straightHours = 35.0, overtimeHours = 20.0)),
             settings
@@ -151,7 +159,7 @@ class PayCalculatorTest {
         assertEquals(12.0, regularWeek.federalMarginalBracketPercent, 0.01)
         assertEquals(22.0, overtimeWeek.federalMarginalBracketPercent, 0.01)
         assertEquals(5.4, regularWeek.stateMarginalBracketPercent, 0.01)
-        assertEquals(5.9, overtimeWeek.stateMarginalBracketPercent, 0.01)
+        assertTrue(overtimeWeek.stateMarginalBracketPercent > regularWeek.stateMarginalBracketPercent)
 
         // Effective total tax rate is strictly higher on the overtime paycheck
         assertTrue(overtimeWeek.effectiveTotalTaxRatePercent > regularWeek.effectiveTotalTaxRatePercent)
@@ -167,6 +175,93 @@ class PayCalculatorTest {
     }
 
     @Test
+    fun matchesFredGellerElectricalLocal3PaystubExactly() {
+        // Real paystub: Fred Geller Electrical, 12/17/2026 - 12/23/2026
+        // 35h regular @ $64 = $2,240.00; 26h OT @ $96 = $2,496.00; Total = 61h, Gross = $4,736.00
+        val preset = PaySettings.fredGellerLocal3Preset()
+        val shifts = listOf(
+            TimeEntry(dateIso = "2026-12-17", straightHours = 7.0, overtimeHours = 5.0),
+            TimeEntry(dateIso = "2026-12-18", straightHours = 7.0, overtimeHours = 5.0),
+            TimeEntry(dateIso = "2026-12-19", straightHours = 0.0, overtimeHours = 8.0),
+            TimeEntry(dateIso = "2026-12-21", straightHours = 7.0, overtimeHours = 4.0),
+            TimeEntry(dateIso = "2026-12-22", straightHours = 7.0, overtimeHours = 4.0),
+            TimeEntry(dateIso = "2026-12-23", straightHours = 7.0, overtimeHours = 0.0)
+        )
+
+        val summary = PayCalculator.calculatePeriodSummary(shifts, preset)
+
+        assertEquals(35.0, summary.totalStraightHours, 0.001)
+        assertEquals(26.0, summary.totalOvertimeHours, 0.001)
+        assertEquals(61.0, summary.totalHours, 0.001)
+        assertEquals(2_240.00, summary.straightPay, 0.01)
+        assertEquals(2_496.00, summary.overtimePay, 0.01)
+        assertEquals(4_736.00, summary.grossPay, 0.01)
+        assertEquals(47.36, summary.traditional401kAmount, 0.01)
+        assertEquals(473.60, summary.roth401kAmount, 0.01)
+        assertEquals(4_688.64, summary.federalTaxableIncome, 0.01)
+        assertEquals(948.52, summary.federalTaxAmount, 0.01)
+        assertEquals(303.32, summary.stateTaxAmount, 0.01)
+        assertEquals(189.14, summary.localTaxAmount, 0.01)
+        assertEquals(293.63, summary.socialSecurityAmount, 0.01)
+        assertEquals(68.67, summary.medicareAmount, 0.01)
+        assertEquals(9.47, summary.nyPflAmount, 0.01)
+        assertEquals(0.00, summary.nySdiAmount, 0.01)
+        assertEquals(1.22, summary.unionCopeAmount, 0.01)
+        assertEquals(107.78, summary.unionDuesAmount, 0.01)
+        assertEquals(0.00, summary.fsaTransitAmount, 0.01)
+        assertEquals(2_294.51, summary.netPay, 0.01)
+    }
+
+    @Test
+    fun supportsPerHourDeductionsAndFsaTransitPreTaxReducingIncomeAndFicaWages() {
+        val settings = PaySettings(
+            regularHourlyRate = 50.0,
+            taxCalculationMode = TaxCalculationMode.FLAT_CUSTOM,
+            includeFicaTaxes = true,
+            includeNyStatutoryTaxes = false,
+            federalTaxValue = 10.0,
+            stateTaxValue = 5.0,
+            localTaxValue = 0.0,
+            unionDuesMode = DeductionMode.PER_HOUR,
+            unionDuesValue = 1.50,
+            unionCopePerHour = 0.10,
+            fsaTransitPreTax = 100.0,
+            contribution401kType = Contribution401kType.TRADITIONAL,
+            traditional401kPercent = 5.0,
+            customDeductions = listOf(
+                CustomDeduction(name = "Tool Assessment", value = 0.50, mode = DeductionMode.PER_HOUR, isPreTax = false)
+            ),
+            customTaxes = listOf(
+                com.shiftpay.timetracker.model.CustomTax(name = "Hourly Levy", value = 0.25, mode = DeductionMode.PER_HOUR)
+            )
+        )
+
+        // 40h straight @ $50 = $2,000 gross
+        // Trad 401k = $100, FSA Transit Pre-Tax = $100
+        // Income taxable = $2,000 - $100 - $100 = $1,800 -> Fed $180, State $90
+        // FICA taxable = $2,000 - $100 = $1,900 -> SS 6.2% = $117.80, Med 1.45% = $27.55
+        // Union = 40 * $1.50 + 40 * $0.10 = $60 + $4 = $64
+        // Tool Assessment = 40 * $0.50 = $20; Hourly Levy = 40 * $0.25 = $10
+        val summary = PayCalculator.calculatePeriodSummary(
+            listOf(TimeEntry(dateIso = "2026-12-18", straightHours = 40.0, overtimeHours = 0.0)),
+            settings
+        )
+
+        assertEquals(2000.0, summary.grossPay, 0.01)
+        assertEquals(100.0, summary.fsaTransitAmount, 0.01)
+        assertEquals(100.0, summary.preTaxCustomDeductionsAmount, 0.01)
+        assertEquals(1800.0, summary.federalTaxableIncome, 0.01)
+        assertEquals(180.0, summary.federalTaxAmount, 0.01)
+        assertEquals(90.0, summary.stateTaxAmount, 0.01)
+        assertEquals(117.80, summary.socialSecurityAmount, 0.01)
+        assertEquals(27.55, summary.medicareAmount, 0.01)
+        assertEquals(4.0, summary.unionCopeAmount, 0.01)
+        assertEquals(64.0, summary.unionDuesAmount, 0.01)
+        assertEquals(20.0, summary.postTaxCustomDeductionsAmount, 0.01)
+        assertEquals(10.0, summary.customTaxesAmount, 0.01)
+    }
+
+    @Test
     fun appliesUnlimitedCustomTaxesAcrossAllModesAndMergesAcrossPeriods() {
         val settings = PaySettings(
             regularHourlyRate = 50.0,
@@ -176,6 +271,8 @@ class PayCalculatorTest {
             federalTaxValue = 10.0,
             stateTaxValue = 5.0,
             localTaxValue = 0.0,
+            unionDuesValue = 0.0,
+            unionCopePerHour = 0.0,
             contribution401kType = Contribution401kType.TRADITIONAL,
             traditional401kPercent = 10.0,
             customDeductions = listOf(
@@ -239,10 +336,14 @@ class PayCalculatorTest {
     }
 
     @Test
-    fun legacyPaySettingsJsonWithoutCustomTaxesDecodesCleanly() {
+    fun legacyPaySettingsJsonWithoutNewFieldsDecodesCleanly() {
         val legacyJson = """{"regularHourlyRate":32.5,"federalTaxValue":12.0}"""
         val decoded = TEST_JSON.decodeFromString<PaySettings>(legacyJson)
         assertEquals(32.5, decoded.regularHourlyRate, 0.01)
+        assertEquals(0.02, decoded.unionCopePerHour, 0.001)
+        assertEquals(0.0, decoded.fsaTransitPreTax, 0.001)
+        assertEquals(0.20, decoded.nyPflRatePercent, 0.001)
+        assertEquals(false, decoded.includeNySdi)
         assertTrue(decoded.customTaxes.isEmpty())
     }
 

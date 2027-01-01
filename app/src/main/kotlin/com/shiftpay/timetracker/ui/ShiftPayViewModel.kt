@@ -454,6 +454,15 @@ class ShiftPayViewModel(
         persist(paySettings = updated, triggerAutoBackup = true)
     }
 
+    fun applyFredGellerLocal3Preset() {
+        val preset = PaySettings.fredGellerLocal3Preset()
+        persist(
+            paySettings = preset,
+            triggerAutoBackup = true,
+            statusMessage = "Applied Local 3 / Fred Geller preset (\$64/hr, 2026 NY/NYC, 1%/10% 401k, 2.25% + \$0.02/hr Union)"
+        )
+    }
+
     fun updateCalculatorSettings(transform: (Calculator401kSettings) -> Calculator401kSettings) {
         val updated = transform(_uiState.value.calculatorSettings)
         persist(calcSettings = updated)
@@ -732,6 +741,17 @@ class ShiftPayViewModel(
         if (result.detectedNyStatutory) {
             updated = updated.copy(includeNyStatutoryTaxes = true)
         }
+        if (result.nyPflAmount != null && gross != null && gross > 0.0) {
+            val pflPct = (kotlin.math.round((result.nyPflAmount / gross) * 100_000.0) / 1000.0).coerceIn(0.0, 10.0)
+            updated = updated.copy(includeNyStatutoryTaxes = true, nyPflRatePercent = pflPct)
+        }
+        if (result.nySdiAmount != null && result.nySdiAmount > 0.0) {
+            updated = updated.copy(includeNyStatutoryTaxes = true, includeNySdi = true)
+        } else if (result.nyPflAmount != null && result.nySdiAmount == null) {
+            updated = updated.copy(includeNySdi = false)
+        }
+
+        val totalStubHours = (result.straightHours ?: 0.0) + (result.overtimeHours ?: 0.0)
 
         // Store flat rates as well (used immediately in Flat mode, or available if user switches modes)
         if (usePercentages) {
@@ -744,8 +764,18 @@ class ShiftPayViewModel(
             result.localTaxPercent?.let { pct ->
                 updated = updated.copy(localTaxMode = DeductionMode.PERCENTAGE, localTaxValue = pct)
             }
-            result.unionDuesPercent?.let { pct ->
-                updated = updated.copy(unionDuesMode = DeductionMode.PERCENTAGE, unionDuesValue = pct)
+            result.unionDuesAmount?.let { totalUnionAmt ->
+                val copeAmt = result.unionCopeAmount
+                val baseUnionAmt = if (copeAmt != null) (totalUnionAmt - copeAmt).coerceAtLeast(0.0) else totalUnionAmt
+                if (copeAmt != null && totalStubHours > 0.0) {
+                    updated = updated.copy(unionCopePerHour = round2(copeAmt / totalStubHours))
+                } else if (copeAmt == null) {
+                    updated = updated.copy(unionCopePerHour = 0.0)
+                }
+                val pct = gross?.let { round2((baseUnionAmt / it) * 100.0) } ?: result.unionDuesPercent
+                if (pct != null) {
+                    updated = updated.copy(unionDuesMode = DeductionMode.PERCENTAGE, unionDuesValue = pct)
+                }
             }
         } else {
             result.federalTaxAmount?.let { amt ->
@@ -757,8 +787,15 @@ class ShiftPayViewModel(
             result.localTaxAmount?.let { amt ->
                 updated = updated.copy(localTaxMode = DeductionMode.FIXED_AMOUNT, localTaxValue = amt)
             }
-            result.unionDuesAmount?.let { amt ->
-                updated = updated.copy(unionDuesMode = DeductionMode.FIXED_AMOUNT, unionDuesValue = amt)
+            result.unionDuesAmount?.let { totalUnionAmt ->
+                val copeAmt = result.unionCopeAmount
+                val baseUnionAmt = if (copeAmt != null) (totalUnionAmt - copeAmt).coerceAtLeast(0.0) else totalUnionAmt
+                if (copeAmt != null && totalStubHours > 0.0) {
+                    updated = updated.copy(unionCopePerHour = round2(copeAmt / totalStubHours))
+                } else if (copeAmt == null) {
+                    updated = updated.copy(unionCopePerHour = 0.0)
+                }
+                updated = updated.copy(unionDuesMode = DeductionMode.FIXED_AMOUNT, unionDuesValue = round2(baseUnionAmt))
             }
         }
 

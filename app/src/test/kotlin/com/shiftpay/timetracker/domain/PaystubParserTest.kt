@@ -378,4 +378,63 @@ class PaystubParserTest {
         assertEquals(35.0, parsedInfer.straightHours!!, 0.01)
         assertEquals(4.0, parsedInfer.overtimeHours!!, 0.01)
     }
+
+    @Test
+    fun parsesFredGellerLocal3PaystubWithLocal3401kL3DuesL3CopeAndFsaTransitPre() {
+        val fredGellerStub = """
+            FRED GELLER ELECTRICAL INC. - WEEKLY PAYSTUB
+            Pay Period: 12/17/2026 - 12/23/2026   Pay Date: 12/24/2026
+
+            EARNINGS              HOURS     RATE      CURRENT       YTD
+            Regular               35.00    64.00     2,240.00  110,000.00
+            Overtime              26.00    96.00     2,496.00   40,000.00
+            Gross Pay                                4,736.00  150,000.00
+
+            TAXES                                     CURRENT       YTD
+            Federal Income Tax                        -948.52   28,000.00
+            NY State Tax                              -303.32    9,000.00
+            NYC Local Tax                             -189.14    5,500.00
+            Social Security                           -293.63    9,000.00
+            Medicare                                   -68.67    2,100.00
+            NY PFL                                      -9.47      300.00
+
+            DEDUCTIONS                                CURRENT       YTD
+            Local 3 401K                               -47.36    1,500.00
+            Local 3 Roth 401K                         -473.60   15,000.00
+            L3 Dues                                   -106.56    3,300.00
+            L3 Cope                                     -1.22       40.00
+            FSA Transit Pre                            -65.00    1,300.00
+
+            Net Pay                                  2,229.51   74,960.00
+        """.trimIndent()
+
+        val parsed = PaystubParser.parse(fredGellerStub)
+
+        assertEquals("2026-12-17", parsed.payPeriodStartDateIso)
+        assertEquals("2026-12-23", parsed.payPeriodEndDateIso)
+        assertEquals(35.0, parsed.straightHours!!, 0.01)
+        assertEquals(26.0, parsed.overtimeHours!!, 0.01)
+        assertEquals(64.0, parsed.regularHourlyRate!!, 0.01)
+        assertEquals(96.0, parsed.overtimeHourlyRate!!, 0.01)
+        assertEquals(4736.00, parsed.grossPay!!, 0.01)
+        assertEquals(948.52, parsed.federalTaxAmount!!, 0.01)
+        assertEquals(303.32, parsed.stateTaxAmount!!, 0.01)
+        assertEquals(189.14, parsed.localTaxAmount!!, 0.01)
+        assertEquals(293.63, parsed.socialSecurityAmount!!, 0.01)
+        assertEquals(68.67, parsed.medicareAmount!!, 0.01)
+        assertEquals(9.47, parsed.nyPflAmount!!, 0.01)
+        assertNull(parsed.nySdiAmount)
+
+        assertEquals(47.36, parsed.traditional401kAmount!!, 0.01)
+        assertEquals(473.60, parsed.roth401kAmount!!, 0.01)
+        assertEquals(Contribution401kType.SPLIT, parsed.detected401kType)
+        assertEquals(107.78, parsed.unionDuesAmount!!, 0.01)
+        assertEquals(1.22, parsed.unionCopeAmount!!, 0.01)
+
+        assertEquals(1, parsed.otherDeductions.size)
+        assertEquals("FSA Transit Pre-Tax", parsed.otherDeductions.first().name)
+        assertTrue(parsed.otherDeductions.first().isPreTax)
+        assertEquals(65.00, parsed.otherDeductions.first().amount, 0.01)
+        assertNull(parsed.unaccountedDeductionAmount)
+    }
 }

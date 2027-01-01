@@ -44,6 +44,8 @@ data class PeriodPaySummary(
     val preTaxCustomDeductionsAmount: Double = 0.0,
     val postTaxCustomDeductionsAmount: Double = 0.0,
     val unionDuesAmount: Double = 0.0,
+    val unionCopeAmount: Double = 0.0,
+    val fsaTransitAmount: Double = 0.0,
     val itemizedCustomDeductions: List<ItemizedCustomDeduction> = emptyList(),
     val federalTaxableIncome: Double,
     val federalTaxAmount: Double,
@@ -167,13 +169,14 @@ object PayCalculator {
             overtimePay += breakdown.overtimePay
         }
 
+        val totalHours = totalStraightHours + totalOvertimeHours
         val grossPay = straightPay + overtimePay
         val isProgressive = settings.taxCalculationMode == TaxCalculationMode.PROGRESSIVE_NY_FEDERAL
         if (grossPay <= 0.0) {
             return emptySummary(entries.size, isProgressive).copy(
                 totalStraightHours = totalStraightHours,
                 totalOvertimeHours = totalOvertimeHours,
-                totalHours = totalStraightHours + totalOvertimeHours
+                totalHours = totalHours
             )
         }
 
@@ -182,26 +185,33 @@ object PayCalculator {
         val roth401kAmount = grossPay * (settings.activeRoth401kPercent / 100.0)
         val total401kAmount = (traditional401kAmount + roth401kAmount).coerceAtMost(grossPay)
 
-        // 2. Union dues (typically post-tax on W-2 payroll)
-        val unionDuesAmount = when (settings.unionDuesMode) {
+        // 2. Union dues + hourly Union COPE (typically post-tax on W-2 payroll)
+        val baseUnionDues = when (settings.unionDuesMode) {
             DeductionMode.PERCENTAGE -> grossPay * (settings.unionDuesValue.coerceIn(0.0, 100.0) / 100.0)
             DeductionMode.FIXED_AMOUNT -> settings.unionDuesValue.coerceAtLeast(0.0)
+            DeductionMode.PER_HOUR -> totalHours * settings.unionDuesValue.coerceAtLeast(0.0)
         }.coerceAtMost(grossPay)
+        val unionCopeAmount = (settings.unionCopePerHour.coerceAtLeast(0.0) * totalHours)
+            .coerceAtMost((grossPay - baseUnionDues).coerceAtLeast(0.0))
+        val unionDuesAmount = (baseUnionDues + unionCopeAmount).coerceAtMost(grossPay)
 
-        // 3. Custom deductions (Health/Dental/Vision/HSA pre-tax vs Annuity/Vacation/Other post-tax)
+        // 3. FSA Transit Pre-Tax + Custom deductions (Health/Dental/Vision/HSA pre-tax vs Annuity/Vacation/Other post-tax)
+        val fsaTransitAmount = settings.fsaTransitPreTax.coerceAtLeast(0.0).coerceAtMost(grossPay)
         val itemizedCustom = settings.customDeductions.map { ded ->
             val amt = when (ded.mode) {
                 DeductionMode.PERCENTAGE -> grossPay * (ded.value.coerceIn(0.0, 100.0) / 100.0)
                 DeductionMode.FIXED_AMOUNT -> ded.value.coerceAtLeast(0.0)
+                DeductionMode.PER_HOUR -> totalHours * ded.value.coerceAtLeast(0.0)
             }.coerceAtMost(grossPay)
             ItemizedCustomDeduction(ded.name, amt, ded.isPreTax)
         }
-        val preTaxCustom = itemizedCustom.filter { it.isPreTax }.sumOf { it.amount }
+        val preTaxCustom = (fsaTransitAmount + itemizedCustom.filter { it.isPreTax }.sumOf { it.amount })
+            .coerceAtMost(grossPay)
         val postTaxCustom = itemizedCustom.filterNot { it.isPreTax }.sumOf { it.amount }
 
-        // Taxable wages for Federal & NY income tax (reduced by Traditional 401k and Section 125 pre-tax benefits)
+        // Taxable wages for Federal & NY income tax (reduced by Traditional 401k and Section 125 / FSA pre-tax benefits)
         val incomeTaxableWages = (grossPay - traditional401kAmount - preTaxCustom).coerceAtLeast(0.0)
-        // FICA wages are reduced by Section 125 pre-tax health/dental/vision, NOT by 401(k)
+        // FICA wages are reduced by Section 125 / FSA Transit pre-tax benefits, NOT by 401(k)
         val ficaTaxableWages = (grossPay - preTaxCustom).coerceAtLeast(0.0)
 
         val payPeriods = settings.payPeriodsPerYear.coerceAtLeast(1)
@@ -243,6 +253,7 @@ object PayCalculator {
                 NyLocalTaxType.CUSTOM_LOCAL -> when (settings.localTaxMode) {
                     DeductionMode.PERCENTAGE -> grossPay * (settings.localTaxValue.coerceIn(0.0, 100.0) / 100.0)
                     DeductionMode.FIXED_AMOUNT -> settings.localTaxValue.coerceAtLeast(0.0)
+                    DeductionMode.PER_HOUR -> totalHours * settings.localTaxValue.coerceAtLeast(0.0)
                 }
                 NyLocalTaxType.NONE -> 0.0
             }.coerceAtMost(grossPay)
@@ -264,16 +275,19 @@ object PayCalculator {
             federalTaxAmount = when (settings.federalTaxMode) {
                 DeductionMode.PERCENTAGE -> incomeTaxableWages * (settings.federalTaxValue.coerceIn(0.0, 100.0) / 100.0)
                 DeductionMode.FIXED_AMOUNT -> settings.federalTaxValue.coerceAtLeast(0.0)
+                DeductionMode.PER_HOUR -> totalHours * settings.federalTaxValue.coerceAtLeast(0.0)
             }.coerceAtMost(incomeTaxableWages)
 
             stateTaxAmount = when (settings.stateTaxMode) {
                 DeductionMode.PERCENTAGE -> incomeTaxableWages * (settings.stateTaxValue.coerceIn(0.0, 100.0) / 100.0)
                 DeductionMode.FIXED_AMOUNT -> settings.stateTaxValue.coerceAtLeast(0.0)
+                DeductionMode.PER_HOUR -> totalHours * settings.stateTaxValue.coerceAtLeast(0.0)
             }.coerceAtMost(incomeTaxableWages)
 
             localTaxAmount = when (settings.localTaxMode) {
                 DeductionMode.PERCENTAGE -> grossPay * (settings.localTaxValue.coerceIn(0.0, 100.0) / 100.0)
                 DeductionMode.FIXED_AMOUNT -> settings.localTaxValue.coerceAtLeast(0.0)
+                DeductionMode.PER_HOUR -> totalHours * settings.localTaxValue.coerceAtLeast(0.0)
             }.coerceAtMost(grossPay)
 
             federalMarginalPct = if (settings.federalTaxMode == DeductionMode.PERCENTAGE) settings.federalTaxValue else 0.0
@@ -288,7 +302,7 @@ object PayCalculator {
             traditionalTaxSavingsEstimate = fedSav + stateSav
         }
 
-        // 5. Statutory payroll taxes (FICA + NY PFL/SDI)
+        // 5. Statutory payroll taxes (FICA + NY PFL / optional SDI)
         val socialSecurityAmount = if (settings.includeFicaTaxes) {
             TaxEngine2026.calculateSocialSecurity(ficaTaxableWages, payPeriods)
         } else 0.0
@@ -298,19 +312,20 @@ object PayCalculator {
         } else 0.0
 
         val nyPflAmount = if (settings.includeNyStatutoryTaxes) {
-            TaxEngine2026.calculateNyPfl(grossPay, payPeriods)
+            TaxEngine2026.calculateNyPfl(grossPay, payPeriods, settings.nyPflRatePercent)
         } else 0.0
 
-        val nySdiAmount = if (settings.includeNyStatutoryTaxes) {
+        val nySdiAmount = if (settings.includeNyStatutoryTaxes && settings.includeNySdi) {
             TaxEngine2026.calculateNySdi(grossPay, payPeriods)
         } else 0.0
 
-        // 6. Unlimited custom taxes (% of Gross, % of Taxable Wages, or Fixed $ / Check)
+        // 6. Unlimited custom taxes (% of Gross, % of Taxable Wages, Fixed $ / Check, or $ / hr)
         val itemizedCustomTaxes = settings.customTaxes.map { tax ->
             val taxBase = if (tax.appliesToTaxableWages) incomeTaxableWages else grossPay
             val amt = when (tax.mode) {
                 DeductionMode.PERCENTAGE -> taxBase * (tax.value.coerceIn(0.0, 100.0) / 100.0)
                 DeductionMode.FIXED_AMOUNT -> tax.value.coerceAtLeast(0.0)
+                DeductionMode.PER_HOUR -> totalHours * tax.value.coerceAtLeast(0.0)
             }.coerceAtMost(grossPay)
             ItemizedCustomTax(tax.name, amt, tax.appliesToTaxableWages)
         }
@@ -326,7 +341,7 @@ object PayCalculator {
             entryCount = entries.size,
             totalStraightHours = totalStraightHours,
             totalOvertimeHours = totalOvertimeHours,
-            totalHours = totalStraightHours + totalOvertimeHours,
+            totalHours = totalHours,
             straightPay = straightPay,
             overtimePay = overtimePay,
             grossPay = grossPay,
@@ -336,6 +351,8 @@ object PayCalculator {
             preTaxCustomDeductionsAmount = preTaxCustom,
             postTaxCustomDeductionsAmount = postTaxCustom,
             unionDuesAmount = unionDuesAmount,
+            unionCopeAmount = unionCopeAmount,
+            fsaTransitAmount = fsaTransitAmount,
             itemizedCustomDeductions = itemizedCustom,
             federalTaxableIncome = incomeTaxableWages,
             federalTaxAmount = federalTaxAmount,
@@ -398,6 +415,8 @@ object PayCalculator {
             preTaxCustomDeductionsAmount = parts.sumOf { it.preTaxCustomDeductionsAmount },
             postTaxCustomDeductionsAmount = parts.sumOf { it.postTaxCustomDeductionsAmount },
             unionDuesAmount = parts.sumOf { it.unionDuesAmount },
+            unionCopeAmount = parts.sumOf { it.unionCopeAmount },
+            fsaTransitAmount = parts.sumOf { it.fsaTransitAmount },
             itemizedCustomDeductions = mergedCustom,
             federalTaxableIncome = parts.sumOf { it.federalTaxableIncome },
             federalTaxAmount = parts.sumOf { it.federalTaxAmount },

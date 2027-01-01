@@ -71,9 +71,18 @@ object Formatters {
         return "${"%.2f".format(value).trimEnd('0').trimEnd('.')}%"
     }
 
+    fun percentPrecise(value: Double): String {
+        return "${"%.3f".format(Locale.US, value).trimEnd('0').trimEnd('.')}%"
+    }
+
     fun decimalInput(value: Double): String {
         if (value == 0.0) return "0"
         return "%.2f".format(Locale.US, value).trimEnd('0').trimEnd('.')
+    }
+
+    fun decimalInputPrecise(value: Double): String {
+        if (value == 0.0) return "0"
+        return "%.3f".format(Locale.US, value).trimEnd('0').trimEnd('.')
     }
 
     fun formatDateDisplay(iso: String, short: Boolean = false): String {

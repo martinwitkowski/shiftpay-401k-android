@@ -115,6 +115,7 @@ class PaystubReconcilerTest {
             includeNyStatutoryTaxes = true,
             nyLocalTaxType = NyLocalTaxType.NYC_RESIDENT,
             unionDuesValue = 0.0, // missing union dues!
+            unionCopePerHour = 0.0,
             contribution401kType = Contribution401kType.TRADITIONAL,
             traditional401kPercent = 6.0,
             roth401kPercent = 0.0, // missing Roth 401k!

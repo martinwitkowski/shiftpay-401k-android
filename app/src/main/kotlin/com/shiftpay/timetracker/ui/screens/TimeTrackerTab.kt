@@ -916,6 +916,13 @@ private fun PaySummaryHeroCard(
                                 amountColor = positiveColor
                             )
                         }
+                        if (summary.fsaTransitAmount > 0.0) {
+                            BreakdownRow(
+                                label = "FSA Transit (pre-tax)",
+                                amount = "-${Formatters.currency(summary.fsaTransitAmount)}",
+                                amountColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         summary.itemizedCustomDeductions.filter { it.isPreTax }.forEach { ded ->
                             BreakdownRow(
                                 label = "${ded.name} (pre-tax)",
@@ -956,8 +963,9 @@ private fun PaySummaryHeroCard(
                         }
                         val nyStatTotal = summary.nyPflAmount + summary.nySdiAmount
                         if (nyStatTotal > 0.0) {
+                            val nyStatLabel = if (summary.nySdiAmount > 0.0) "NY PFL & SDI" else "NY PFL"
                             BreakdownRow(
-                                label = "NY PFL & SDI",
+                                label = nyStatLabel,
                                 amount = "-${Formatters.currency(nyStatTotal)}",
                                 amountColor = negativeColor
                             )
@@ -969,10 +977,18 @@ private fun PaySummaryHeroCard(
                                 amountColor = negativeColor
                             )
                         }
-                        if (summary.unionDuesAmount > 0.0) {
+                        val baseUnionDues = (summary.unionDuesAmount - summary.unionCopeAmount).coerceAtLeast(0.0)
+                        if (baseUnionDues > 0.0) {
                             BreakdownRow(
                                 label = "Union Dues",
-                                amount = "-${Formatters.currency(summary.unionDuesAmount)}",
+                                amount = "-${Formatters.currency(baseUnionDues)}",
+                                amountColor = overtimeAccent
+                            )
+                        }
+                        if (summary.unionCopeAmount > 0.0) {
+                            BreakdownRow(
+                                label = "Union COPE (${Formatters.currency(settings.unionCopePerHour)}/hr)",
+                                amount = "-${Formatters.currency(summary.unionCopeAmount)}",
                                 amountColor = overtimeAccent
                             )
                         }

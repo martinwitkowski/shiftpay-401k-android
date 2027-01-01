@@ -50,7 +50,7 @@ class AndroidBackupManager(private val context: Context) : BackupService {
                 true
             }.getOrDefault(false)
 
-            val csv = CsvBackupCodec.exportToCsv(state.entries, state.paySettings)
+            val csv = CsvBackupCodec.exportToCsv(state.entries, state.paySettings, state.payrollPeriodSettings)
             val linkedWritten = writeToContentUri(uri, csv)
             val localWritten = writeLocalSafetyCopy(csv)
 
@@ -83,7 +83,7 @@ class AndroidBackupManager(private val context: Context) : BackupService {
 
     override suspend fun performBackup(state: AppStateData): BackupExecutionResult =
         withContext(Dispatchers.IO) {
-            val csv = CsvBackupCodec.exportToCsv(state.entries, state.paySettings)
+            val csv = CsvBackupCodec.exportToCsv(state.entries, state.paySettings, state.payrollPeriodSettings)
             val settings = state.backupSettings
             var persistentStillValid = settings.persistentUriSupported
             var linkedWritten = false
@@ -124,7 +124,7 @@ class AndroidBackupManager(private val context: Context) : BackupService {
 
     override suspend fun createShareableCsvUri(state: AppStateData): Uri =
         withContext(Dispatchers.IO) {
-            val csv = CsvBackupCodec.exportToCsv(state.entries, state.paySettings)
+            val csv = CsvBackupCodec.exportToCsv(state.entries, state.paySettings, state.payrollPeriodSettings)
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
             val exportFile = File(exportDir, DEFAULT_BACKUP_FILENAME)
             exportFile.writeText(csv, Charsets.UTF_8)

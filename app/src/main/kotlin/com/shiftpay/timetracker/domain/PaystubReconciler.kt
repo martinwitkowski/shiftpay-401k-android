@@ -788,12 +788,21 @@ object PaystubReconciler {
             }
         }
 
-        // 4. Statutory toggles
+        // 4. Statutory toggles & NY PFL rate / optional SDI sync
         if (parsed.detectedFica) {
             updated = updated.copy(includeFicaTaxes = true)
         }
         if (parsed.detectedNyStatutory) {
             updated = updated.copy(includeNyStatutoryTaxes = true)
+        }
+        if (parsed.nyPflAmount != null && gross != null && gross > 0.0) {
+            val pflPct = round3((parsed.nyPflAmount / gross) * 100.0).coerceIn(0.0, 10.0)
+            updated = updated.copy(includeNyStatutoryTaxes = true, nyPflRatePercent = pflPct)
+        }
+        if (parsed.nySdiAmount != null && parsed.nySdiAmount > 0.0) {
+            updated = updated.copy(includeNyStatutoryTaxes = true, includeNySdi = true)
+        } else if (parsed.nyPflAmount != null && parsed.nySdiAmount == null) {
+            updated = updated.copy(includeNySdi = false)
         }
 
         // 5. 401(k) percentages
@@ -828,19 +837,36 @@ object PaystubReconciler {
             }
         }
 
-        // 6. Union Dues
-        parsed.unionDuesAmount?.let { amt ->
-            val pct = gross?.let { round2((amt / it) * 100.0) }
+        // 6. Union Dues & hourly COPE
+        val totalStubHours = (parsed.straightHours ?: 0.0) + (parsed.overtimeHours ?: 0.0)
+        parsed.unionDuesAmount?.let { totalUnionAmt ->
+            val copeAmt = parsed.unionCopeAmount
+            val baseUnionAmt = if (copeAmt != null) (totalUnionAmt - copeAmt).coerceAtLeast(0.0) else totalUnionAmt
+            if (copeAmt != null && totalStubHours > 0.0) {
+                updated = updated.copy(unionCopePerHour = round2(copeAmt / totalStubHours))
+            } else if (copeAmt == null) {
+                updated = updated.copy(unionCopePerHour = 0.0)
+            }
+            val pct = gross?.let { round2((baseUnionAmt / it) * 100.0) }
             if (options.saveAsPercent && pct != null) {
                 updated = updated.copy(unionDuesMode = DeductionMode.PERCENTAGE, unionDuesValue = pct)
             } else {
-                updated = updated.copy(unionDuesMode = DeductionMode.FIXED_AMOUNT, unionDuesValue = round2(amt))
+                updated = updated.copy(unionDuesMode = DeductionMode.FIXED_AMOUNT, unionDuesValue = round2(baseUnionAmt))
             }
         }
 
         // 7. Custom Deductions (smart merge + optional unmatched removal + optional gap line)
         val matchedExistingDedIndices = mutableSetOf<Int>()
         val mergedDeductions = mutableListOf<CustomDeduction>()
+
+        // Avoid double-counting FSA Transit if it is tracked in reviewedOtherDeductions
+        if (reviewedOtherDeductions.any { ded ->
+                val norm = normalizeNameKey(ded.name)
+                norm.contains("fsa") && (norm.contains("transit") || norm.contains("commut"))
+            }
+        ) {
+            updated = updated.copy(fsaTransitPreTax = 0.0)
+        }
 
         for (stubDed in reviewedOtherDeductions) {
             val existingIdx = findBestMatchingIndex(
@@ -898,12 +924,13 @@ object PaystubReconciler {
         val effectiveTrad401kAtGross = gross?.let { it * (updated.activeTraditional401kPercent / 100.0) }
             ?: (parsed.traditional401kAmount ?: 0.0)
         val effectivePreTaxCustomAtGross = if (gross != null) {
-            updated.customDeductions.filter { it.isPreTax }.sumOf { ded ->
+            (updated.fsaTransitPreTax.coerceAtLeast(0.0) + updated.customDeductions.filter { it.isPreTax }.sumOf { ded ->
                 when (ded.mode) {
                     DeductionMode.PERCENTAGE -> gross * (ded.value.coerceIn(0.0, 100.0) / 100.0)
                     DeductionMode.FIXED_AMOUNT -> ded.value.coerceAtLeast(0.0)
+                    DeductionMode.PER_HOUR -> totalStubHours * ded.value.coerceAtLeast(0.0)
                 }.coerceAtMost(gross)
-            }
+            }).coerceAtMost(gross)
         } else {
             reviewedOtherDeductions.filter { it.isPreTax }.sumOf { it.amount }
         }
@@ -1273,4 +1300,6 @@ object PaystubReconciler {
         name.lowercase().replace(Regex("""[^a-z0-9]+"""), " ").trim()
 
     private fun round2(value: Double): Double = round(value * 100.0) / 100.0
+
+    private fun round3(value: Double): Double = round(value * 1000.0) / 1000.0
 }

@@ -167,6 +167,7 @@ import kotlin.math.round
 fun DeductionsTab(
     uiState: ShiftPayUiState,
     onUpdatePaySettings: ((PaySettings) -> PaySettings) -> Unit,
+    onApplyFredGellerPreset: () -> Unit,
     onUpsertCustomTax: (CustomTax) -> Unit,
     onRemoveCustomTax: (String) -> Unit,
     onUpsertCustomDeduction: (CustomDeduction) -> Unit,
@@ -226,7 +227,10 @@ fun DeductionsTab(
     var localTaxText by remember { mutableStateOf(Formatters.decimalInput(settings.localTaxValue)) }
     var extraFedText by remember { mutableStateOf(Formatters.decimalInput(settings.extraFederalWithholding)) }
     var extraStateText by remember { mutableStateOf(Formatters.decimalInput(settings.extraStateWithholding)) }
+    var nyPflRateText by remember { mutableStateOf(Formatters.decimalInputPrecise(settings.nyPflRatePercent)) }
     var unionDuesText by remember { mutableStateOf(Formatters.decimalInput(settings.unionDuesValue)) }
+    var unionCopeText by remember { mutableStateOf(Formatters.decimalInput(settings.unionCopePerHour)) }
+    var fsaTransitText by remember { mutableStateOf(Formatters.decimalInput(settings.fsaTransitPreTax)) }
     var trad401kText by remember { mutableStateOf(Formatters.decimalInput(settings.traditional401kPercent)) }
     var roth401kText by remember { mutableStateOf(Formatters.decimalInput(settings.roth401kPercent)) }
 
@@ -239,7 +243,10 @@ fun DeductionsTab(
         settings.localTaxValue,
         settings.extraFederalWithholding,
         settings.extraStateWithholding,
+        settings.nyPflRatePercent,
         settings.unionDuesValue,
+        settings.unionCopePerHour,
+        settings.fsaTransitPreTax,
         settings.traditional401kPercent,
         settings.roth401kPercent
     ) {
@@ -251,7 +258,10 @@ fun DeductionsTab(
         if (localTaxText.toDoubleOrNull() != settings.localTaxValue) localTaxText = Formatters.decimalInput(settings.localTaxValue)
         if (extraFedText.toDoubleOrNull() != settings.extraFederalWithholding) extraFedText = Formatters.decimalInput(settings.extraFederalWithholding)
         if (extraStateText.toDoubleOrNull() != settings.extraStateWithholding) extraStateText = Formatters.decimalInput(settings.extraStateWithholding)
+        if (nyPflRateText.toDoubleOrNull() != settings.nyPflRatePercent) nyPflRateText = Formatters.decimalInputPrecise(settings.nyPflRatePercent)
         if (unionDuesText.toDoubleOrNull() != settings.unionDuesValue) unionDuesText = Formatters.decimalInput(settings.unionDuesValue)
+        if (unionCopeText.toDoubleOrNull() != settings.unionCopePerHour) unionCopeText = Formatters.decimalInput(settings.unionCopePerHour)
+        if (fsaTransitText.toDoubleOrNull() != settings.fsaTransitPreTax) fsaTransitText = Formatters.decimalInput(settings.fsaTransitPreTax)
         if (trad401kText.toDoubleOrNull() != settings.traditional401kPercent) trad401kText = Formatters.decimalInput(settings.traditional401kPercent)
         if (roth401kText.toDoubleOrNull() != settings.roth401kPercent) roth401kText = Formatters.decimalInput(settings.roth401kPercent)
     }
@@ -405,6 +415,70 @@ fun DeductionsTab(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // 1b. 1-Tap Local 3 / Fred Geller Preset Card
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(unionAmberTint),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.AutoFixHigh,
+                                contentDescription = null,
+                                tint = unionAmberIcon,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Local 3 / Fred Geller Preset",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "$64/hr · $96 OT · 2026 NY/NYC · 1% Trad / 10% Roth · 2.25% + $0.02/hr Union · 0.20% PFL",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = onApplyFredGellerPreset,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Apply Local 3 / Fred Geller Preset",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
@@ -794,10 +868,63 @@ fun DeductionsTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("NY Statutory (PFL 0.432% + SDI/DBL)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                        Text("2026 NY Paid Family Leave & Disability", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val sdiSuffix = if (settings.includeNySdi) " + SDI" else ""
+                        Text(
+                            text = "NY Statutory (PFL ${Formatters.percentPrecise(settings.nyPflRatePercent)}$sdiSuffix)",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text("2026 NY Paid Family Leave & optional Disability", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked = settings.includeNyStatutoryTaxes, onCheckedChange = { c -> onUpdatePaySettings { it.copy(includeNyStatutoryTaxes = c) } })
+                }
+
+                AnimatedVisibility(visible = settings.includeNyStatutoryTaxes) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = nyPflRateText,
+                            onValueChange = { input ->
+                                nyPflRateText = input
+                                input.toDoubleOrNull()?.let { parsed ->
+                                    if (parsed >= 0.0) {
+                                        onUpdatePaySettings { it.copy(nyPflRatePercent = parsed.coerceIn(0.0, 10.0)) }
+                                    }
+                                }
+                            },
+                            label = { Text("NY PFL Rate (% of gross)") },
+                            suffix = { Text("%") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0.20, 0.432).forEach { rate ->
+                                AssistChip(
+                                    onClick = {
+                                        nyPflRateText = Formatters.decimalInputPrecise(rate)
+                                        onUpdatePaySettings { it.copy(nyPflRatePercent = rate) }
+                                    },
+                                    label = { Text(Formatters.percentPrecise(rate)) }
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Include NY SDI ($0.60/wk)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                Text("Optional NY Disability withholding cap", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = settings.includeNySdi, onCheckedChange = { c -> onUpdatePaySettings { it.copy(includeNySdi = c) } })
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -862,6 +989,8 @@ fun DeductionsTab(
                                         val amountStr = when {
                                             tax.mode == DeductionMode.FIXED_AMOUNT ->
                                                 "${Formatters.currency(tax.value)} / check"
+                                            tax.mode == DeductionMode.PER_HOUR ->
+                                                "${Formatters.currency(tax.value)} / hr"
                                             tax.appliesToTaxableWages ->
                                                 "${Formatters.percent(tax.value)} of taxable"
                                             else ->
@@ -926,20 +1055,26 @@ fun DeductionsTab(
             }
         }
 
-        // 5. Union Dues & Other Deductions (HRA, Medical, etc.) Card
+        // 5. Union Dues & Other Deductions (COPE, FSA Transit, HRA, Medical, etc.) Card
         item {
-            val unionSummary = if (settings.unionDuesValue > 0.0) {
-                val uStr = if (settings.unionDuesMode == DeductionMode.PERCENTAGE) Formatters.percent(settings.unionDuesValue) else Formatters.currency(settings.unionDuesValue)
-                "Union: $uStr"
+            val unionSummary = if (settings.unionDuesValue > 0.0 || settings.unionCopePerHour > 0.0) {
+                val uStr = when (settings.unionDuesMode) {
+                    DeductionMode.PERCENTAGE -> Formatters.percent(settings.unionDuesValue)
+                    DeductionMode.FIXED_AMOUNT -> Formatters.currency(settings.unionDuesValue)
+                    DeductionMode.PER_HOUR -> "${Formatters.currency(settings.unionDuesValue)}/hr"
+                }
+                val copeStr = if (settings.unionCopePerHour > 0.0) " + ${Formatters.currency(settings.unionCopePerHour)}/hr" else ""
+                "Union: $uStr$copeStr"
             } else {
                 "Union: None"
             }
             val customCount = settings.customDeductions.size
+            val fsaSuffix = if (settings.fsaTransitPreTax > 0.0) " · FSA ${Formatters.currency(settings.fsaTransitPreTax)}" else ""
             val customSummary = if (customCount > 0) "$customCount custom" else "No custom"
 
             CollapsibleSectionCard(
                 title = "Union Dues & Other Deductions",
-                subtitle = "$unionSummary · $customSummary (HRA, etc.)",
+                subtitle = "$unionSummary$fsaSuffix · $customSummary",
                 icon = Icons.AutoMirrored.Filled.ReceiptLong,
                 badgeContainerColor = unionAmberTint,
                 badgeIconColor = unionAmberIcon,
@@ -950,6 +1085,7 @@ fun DeductionsTab(
                     label = "Union Dues",
                     valueText = unionDuesText,
                     mode = settings.unionDuesMode,
+                    allowPerHour = true,
                     onValueChange = { input ->
                         unionDuesText = input
                         input.toDoubleOrNull()?.let { parsed ->
@@ -957,6 +1093,50 @@ fun DeductionsTab(
                         }
                     },
                     onModeChange = { m -> onUpdatePaySettings { it.copy(unionDuesMode = m) } }
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = unionCopeText,
+                        onValueChange = { input ->
+                            unionCopeText = input
+                            input.toDoubleOrNull()?.let { parsed ->
+                                if (parsed >= 0.0) onUpdatePaySettings { it.copy(unionCopePerHour = parsed) }
+                            }
+                        },
+                        label = { Text("Union COPE ($/hr)") },
+                        prefix = { Text("$") },
+                        suffix = { Text("/hr") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = fsaTransitText,
+                        onValueChange = { input ->
+                            fsaTransitText = input
+                            input.toDoubleOrNull()?.let { parsed ->
+                                if (parsed >= 0.0) onUpdatePaySettings { it.copy(fsaTransitPreTax = parsed) }
+                            }
+                        },
+                        label = { Text("FSA Transit Pre-Tax") },
+                        prefix = { Text("$") },
+                        suffix = { Text("/chk") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Text(
+                    text = "COPE applies per total hour worked (e.g. $0.02/hr). FSA Transit is pre-tax and lowers Federal, NY/NYC & FICA wages.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
                 )
 
                 Spacer(Modifier.height(12.dp))
@@ -1018,10 +1198,10 @@ fun DeductionsTab(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        val amountStr = if (ded.mode == DeductionMode.PERCENTAGE) {
-                                            "${Formatters.percent(ded.value)} of gross"
-                                        } else {
-                                            "${Formatters.currency(ded.value)} / check"
+                                        val amountStr = when (ded.mode) {
+                                            DeductionMode.PERCENTAGE -> "${Formatters.percent(ded.value)} of gross"
+                                            DeductionMode.FIXED_AMOUNT -> "${Formatters.currency(ded.value)} / check"
+                                            DeductionMode.PER_HOUR -> "${Formatters.currency(ded.value)} / hr"
                                         }
                                         val taxLabel = if (ded.isPreTax) "Pre-tax" else "Post-tax"
                                         Text(
@@ -1730,10 +1910,16 @@ private fun CustomDeductionEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                val deductionValueLabel = when (mode) {
+                    DeductionMode.PERCENTAGE -> "Percentage of Gross"
+                    DeductionMode.FIXED_AMOUNT -> "Fixed Dollar Amount"
+                    DeductionMode.PER_HOUR -> "Rate Per Hour Worked"
+                }
                 TaxInputRow(
-                    label = if (mode == DeductionMode.PERCENTAGE) "Percentage of Gross" else "Fixed Dollar Amount",
+                    label = deductionValueLabel,
                     valueText = valueText,
                     mode = mode,
+                    allowPerHour = true,
                     onValueChange = { valueText = it },
                     onModeChange = { mode = it }
                 )
@@ -1784,6 +1970,7 @@ private fun TaxInputRow(
     label: String,
     valueText: String,
     mode: DeductionMode,
+    allowPerHour: Boolean = false,
     onValueChange: (String) -> Unit,
     onModeChange: (DeductionMode) -> Unit
 ) {
@@ -1795,25 +1982,50 @@ private fun TaxInputRow(
             value = valueText,
             onValueChange = onValueChange,
             label = { Text(label) },
-            prefix = if (mode == DeductionMode.FIXED_AMOUNT) ({ Text("$") }) else null,
-            suffix = if (mode == DeductionMode.PERCENTAGE) ({ Text("% of gross") }) else ({ Text("/check") }),
+            prefix = if (mode == DeductionMode.FIXED_AMOUNT || mode == DeductionMode.PER_HOUR) ({ Text("$") }) else null,
+            suffix = when (mode) {
+                DeductionMode.PERCENTAGE -> ({ Text("% of gross") })
+                DeductionMode.FIXED_AMOUNT -> ({ Text("/check") })
+                DeductionMode.PER_HOUR -> ({ Text("/hr") })
+            },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.fillMaxWidth()
         )
+        val count = if (allowPerHour) 3 else 2
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             SegmentedButton(
-                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = count),
                 selected = mode == DeductionMode.PERCENTAGE,
                 onClick = { onModeChange(DeductionMode.PERCENTAGE) },
-                label = { Text("% of Gross", maxLines = 1, softWrap = false) }
+                label = {
+                    Text(
+                        text = if (allowPerHour) "% Gross" else "% of Gross",
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             )
             SegmentedButton(
-                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = count),
                 selected = mode == DeductionMode.FIXED_AMOUNT,
                 onClick = { onModeChange(DeductionMode.FIXED_AMOUNT) },
-                label = { Text("$ Fixed / Check", maxLines = 1, softWrap = false) }
+                label = {
+                    Text(
+                        text = if (allowPerHour) "$ / Check" else "$ Fixed / Check",
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             )
+            if (allowPerHour) {
+                SegmentedButton(
+                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = count),
+                    selected = mode == DeductionMode.PER_HOUR,
+                    onClick = { onModeChange(DeductionMode.PER_HOUR) },
+                    label = { Text("$/hr", maxLines = 1, softWrap = false) }
+                )
+            }
         }
     }
 }

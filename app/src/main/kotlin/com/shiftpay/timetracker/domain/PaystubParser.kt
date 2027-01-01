@@ -35,6 +35,7 @@ data class ParsedPaystubResult(
     val nyPflAmount: Double? = null,
     val nySdiAmount: Double? = null,
     val unionDuesAmount: Double? = null,
+    val unionCopeAmount: Double? = null,
     val traditional401kAmount: Double? = null,
     val roth401kAmount: Double? = null,
     val customTaxes: List<DetectedCustomTax> = emptyList(),
@@ -257,6 +258,7 @@ object PaystubParser {
         var nyPfl: Double? = null
         var nySdi: Double? = null
         var unionDues: Double? = null
+        var unionCope: Double? = null
         var traditional401k: Double? = null
         var roth401k: Double? = null
         var detectedNyLocalType: NyLocalTaxType? = null
@@ -420,12 +422,17 @@ object PaystubParser {
                 }
             }
 
-            // 6. Union Dues / Working Dues / Assessment (sum multiple union lines if present)
+            // 6. Union Dues / Working Dues / L3 Dues / L3 Cope / Assessment (sum multiple union lines if present)
             if (currentSection != Section.EARNINGS && isUnionDuesLine(lower)) {
                 val amount = extractCurrentAmount(line, nextLine)
                 if (amount != null && amount > 0.0) {
                     unionDues = (unionDues ?: 0.0) + amount
-                    matchedLines.add("Union Dues: ${formatLineMatch(line, amount)}")
+                    if (isUnionCopeLine(lower)) {
+                        unionCope = (unionCope ?: 0.0) + amount
+                        matchedLines.add("Union COPE: ${formatLineMatch(line, amount)}")
+                    } else {
+                        matchedLines.add("Union Dues: ${formatLineMatch(line, amount)}")
+                    }
                     continue
                 }
             }
@@ -630,6 +637,7 @@ object PaystubParser {
             nyPflAmount = nyPfl,
             nySdiAmount = nySdi,
             unionDuesAmount = unionDues,
+            unionCopeAmount = unionCope,
             traditional401kAmount = traditional401k,
             roth401kAmount = roth401k,
             customTaxes = filteredCustomTaxes,
@@ -911,9 +919,18 @@ object PaystubParser {
         return lower.contains("401k") ||
             lower.contains("401(k)") ||
             lower.contains("401 k") ||
+            lower.contains("local 3 401") ||
+            lower.contains("l3 401") ||
             lower.contains("def comp") ||
             (lower.contains("pre-tax") && lower.contains("401")) ||
             (lower.contains("traditional") && lower.contains("401"))
+    }
+
+    private fun isUnionCopeLine(lower: String): Boolean {
+        if (lower.contains("employer") || lower.contains("er ")) return false
+        return lower.contains("l3 cope") ||
+            lower.contains("l3cope") ||
+            Regex("""\bcope\b""").containsMatchIn(lower)
     }
 
     private fun isUnionDuesLine(lower: String): Boolean {
@@ -923,6 +940,10 @@ object PaystubParser {
             lower.contains("work dues") ||
             lower.contains("wrk dues") ||
             lower.contains("local dues") ||
+            lower.contains("l3 dues") ||
+            lower.contains("l3dues") ||
+            lower.contains("l3 cope") ||
+            lower.contains("l3cope") ||
             lower.contains("union assessment") ||
             lower.contains("working assessment") ||
             lower.contains("dues checkoff") ||
@@ -999,7 +1020,8 @@ object PaystubParser {
 
     private fun isLocalTaxLine(lower: String): Boolean {
         if (lower.contains("taxable") || lower.contains("wages") || lower.contains("union") ||
-            lower.contains("dues") || lower.contains("transit") || lower.contains("mctmt")
+            lower.contains("dues") || lower.contains("transit") || lower.contains("mctmt") ||
+            lower.contains("401") || lower.contains("local 3")
         ) return false
         return lower.contains("nyc") ||
             lower.contains("new york city") ||
@@ -1058,7 +1080,7 @@ object PaystubParser {
             Regex("""\b(sit|swt)\b""").containsMatchIn(lower)
     }
 
-    /** Returns (displayLabel, isPreTax) for common non-tax paycheck deductions including HRA. */
+    /** Returns (displayLabel, isPreTax) for common non-tax paycheck deductions including HRA and FSA Transit. */
     private fun detectOtherNamedDeduction(
         rawLine: String,
         lower: String,
@@ -1083,6 +1105,8 @@ object PaystubParser {
                 "Vision Insurance" to resolvePreTax(true)
             Regex("""\bhsa\b""").containsMatchIn(lower) ->
                 "HSA Contribution" to resolvePreTax(true)
+            Regex("""\bfsa\b""").containsMatchIn(lower) && (lower.contains("transit") || lower.contains("commut")) ->
+                "FSA Transit Pre-Tax" to resolvePreTax(true)
             Regex("""\bfsa\b""").containsMatchIn(lower) ->
                 "FSA Contribution" to resolvePreTax(true)
             lower.contains("commuter") || lower.contains("transit") || lower.contains("parking") ->

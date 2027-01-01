@@ -310,6 +310,7 @@ fun ShiftPayApp(viewModel: ShiftPayViewModel) {
             AppTab.SETTINGS -> DeductionsTab(
                 uiState = uiState,
                 onUpdatePaySettings = viewModel::updatePaySettings,
+                onApplyFredGellerPreset = viewModel::applyFredGellerLocal3Preset,
                 onUpsertCustomTax = viewModel::upsertCustomTax,
                 onRemoveCustomTax = viewModel::removeCustomTax,
                 onUpsertCustomDeduction = viewModel::upsertCustomDeduction,

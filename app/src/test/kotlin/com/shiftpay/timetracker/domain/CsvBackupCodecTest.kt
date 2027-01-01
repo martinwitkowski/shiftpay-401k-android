@@ -113,4 +113,153 @@ class CsvBackupCodecTest {
         assertEquals("Hudson Yards, Tower B", evening.location)
         assertEquals(6.0, evening.overtimeHours, 0.01)
     }
+
+    @Test
+    fun exportsWeeklyBracketedFredGellerMultiShiftWeekWithAlignedColumnsAndExactPennyTotals() {
+        val preset = PaySettings.fredGellerLocal3Preset()
+        val payrollSettings = com.shiftpay.timetracker.model.PayrollPeriodSettings(
+            cycleType = com.shiftpay.timetracker.model.PayrollCycleType.WEEKLY,
+            endDayOfWeek = 3, // Wednesday 2:00 PM cutoff -> Thu 12/17 .. Wed 12/23
+            cutoffHour = 14,
+            cutoffMinute = 0
+        )
+        val shifts = listOf(
+            TimeEntry(dateIso = "2026-12-17", straightHours = 7.0, overtimeHours = 5.0, shiftStartTimeMinutes = 420, shiftEndTimeMinutes = 1140, location = "Hudson Yards", notes = "Thu"),
+            TimeEntry(dateIso = "2026-12-18", straightHours = 7.0, overtimeHours = 5.0, shiftStartTimeMinutes = 420, shiftEndTimeMinutes = 1140, location = "Hudson Yards", notes = "Fri"),
+            TimeEntry(dateIso = "2026-12-19", straightHours = 0.0, overtimeHours = 8.0, shiftStartTimeMinutes = 420, shiftEndTimeMinutes = 900, location = "Hudson Yards", notes = "Sat OT"),
+            TimeEntry(dateIso = "2026-12-21", straightHours = 7.0, overtimeHours = 4.0, shiftStartTimeMinutes = 420, shiftEndTimeMinutes = 1080, location = "Hudson Yards", notes = "Mon"),
+            TimeEntry(dateIso = "2026-12-22", straightHours = 7.0, overtimeHours = 4.0, shiftStartTimeMinutes = 420, shiftEndTimeMinutes = 1080, location = "Hudson Yards", notes = "Tue"),
+            TimeEntry(dateIso = "2026-12-23", straightHours = 7.0, overtimeHours = 0.0, shiftStartTimeMinutes = 420, shiftEndTimeMinutes = 840, location = "Hudson Yards", notes = "Wed")
+        )
+
+        val csv = CsvBackupCodec.exportToCsv(shifts, preset, payrollSettings)
+        val lines = csv.removePrefix("\uFEFF").trim().lines()
+        assertEquals(8, lines.size) // 1 header + 6 shifts + 1 TOTAL
+
+        val expectedHeader = listOf(
+            "Date", "Straight Hours", "Overtime Hours", "Regular Rate", "Overtime Rate",
+            "Straight Pay", "Overtime Pay", "Gross Pay", "Traditional 401k", "Roth 401k",
+            "Federal Tax", "NY State Tax", "Local Tax", "FICA & NY Statutory", "Union Dues",
+            "Other Deductions", "Est Net Pay", "Custom Rate Override",
+            "Shift Start", "Shift End", "Location", "Notes"
+        ).joinToString(",")
+        assertEquals(expectedHeader, lines[0])
+
+        // Every shift row balances to the penny: Gross - all withholdings == Est Net Pay
+        var sumGross = 0.0
+        var sumTrad = 0.0
+        var sumRoth = 0.0
+        var sumFed = 0.0
+        var sumNy = 0.0
+        var sumLocal = 0.0
+        var sumStat = 0.0
+        var sumUnion = 0.0
+        var sumOther = 0.0
+        var sumNet = 0.0
+
+        for (i in 1..6) {
+            val cols = lines[i].split(",")
+            assertEquals(22, cols.size)
+            val gross = cols[7].toDouble()
+            val trad = cols[8].toDouble()
+            val roth = cols[9].toDouble()
+            val fed = cols[10].toDouble()
+            val ny = cols[11].toDouble()
+            val local = cols[12].toDouble()
+            val stat = cols[13].toDouble()
+            val union = cols[14].toDouble()
+            val other = cols[15].toDouble()
+            val net = cols[16].toDouble()
+
+            assertEquals(
+                "Row $i should balance to the penny",
+                gross - trad - roth - fed - ny - local - stat - union - other,
+                net,
+                0.001
+            )
+            sumGross += gross
+            sumTrad += trad
+            sumRoth += roth
+            sumFed += fed
+            sumNy += ny
+            sumLocal += local
+            sumStat += stat
+            sumUnion += union
+            sumOther += other
+            sumNet += net
+        }
+
+        val totalCols = lines[7].split(",")
+        assertEquals(22, totalCols.size)
+        assertEquals("TOTAL", totalCols[0])
+        assertEquals("35.00", totalCols[1])
+        assertEquals("26.00", totalCols[2])
+        assertEquals("2240.00", totalCols[5])
+        assertEquals("2496.00", totalCols[6])
+        assertEquals("4736.00", totalCols[7])
+        assertEquals("47.36", totalCols[8])
+        assertEquals("473.60", totalCols[9])
+        assertEquals("948.52", totalCols[10])
+        assertEquals("303.32", totalCols[11])
+        assertEquals("189.14", totalCols[12])
+        assertEquals("371.77", totalCols[13])
+        assertEquals("107.78", totalCols[14])
+        assertEquals("0.00", totalCols[15])
+        assertEquals("2294.51", totalCols[16])
+        assertEquals("6 shifts", totalCols[21])
+
+        // Sum of shift rows matches TOTAL row to the exact penny
+        assertEquals(4736.00, sumGross, 0.001)
+        assertEquals(47.36, sumTrad, 0.001)
+        assertEquals(473.60, sumRoth, 0.001)
+        assertEquals(948.52, sumFed, 0.001)
+        assertEquals(303.32, sumNy, 0.001)
+        assertEquals(189.14, sumLocal, 0.001)
+        assertEquals(371.77, sumStat, 0.001)
+        assertEquals(107.78, sumUnion, 0.001)
+        assertEquals(0.00, sumOther, 0.001)
+        assertEquals(2294.51, sumNet, 0.001)
+    }
+
+    @Test
+    fun importsLegacy22ColumnAndLegacy19ColumnCsvBackupsCleanly() {
+        val legacy22Csv = """
+            Date,Straight Hours,Overtime Hours,Regular Rate,Overtime Rate,Straight Pay,Overtime Pay,Gross Pay,Traditional 401k,Roth 401k,Federal Tax,Local Tax,Est Net Pay,Custom Rate Override,Notes,NY State Tax,FICA & NY Statutory,Union Dues,Other Deductions,Shift Start,Shift End,Location
+            2026-12-17,7.00,5.00,64.00,96.00,448.00,480.00,928.00,9.28,92.80,120.00,30.00,550.00,YES,"Legacy note, with comma",45.00,70.00,20.88,0.00,07:00,19:00,"Midtown Tower"
+            TOTAL,7.00,5.00,,,448.00,480.00,928.00,9.28,92.80,120.00,30.00,550.00,,1 shifts,45.00,70.00,20.88,0.00,,,
+        """.trimIndent()
+
+        val imported22 = CsvBackupCodec.importFromCsv(legacy22Csv)
+        assertEquals(0, imported22.skippedRows)
+        assertEquals(1, imported22.entries.size)
+        val e22 = imported22.entries.first()
+        assertEquals("2026-12-17", e22.dateIso)
+        assertEquals(7.0, e22.straightHours, 0.01)
+        assertEquals(5.0, e22.overtimeHours, 0.01)
+        assertEquals(64.0, e22.customRegularRate!!, 0.01)
+        assertEquals(96.0, e22.customOvertimeRate!!, 0.01)
+        assertEquals("Legacy note, with comma", e22.notes)
+        assertEquals(7 * 60, e22.shiftStartTimeMinutes)
+        assertEquals(19 * 60, e22.shiftEndTimeMinutes)
+        assertEquals("Midtown Tower", e22.location)
+
+        val legacy19Csv = """
+            Date,Straight Hours,Overtime Hours,Regular Rate,Overtime Rate,Straight Pay,Overtime Pay,Gross Pay,Traditional 401k,Roth 401k,Federal Tax,Local Tax,Est Net Pay,Custom Rate Override,Notes,NY State Tax,FICA & NY Statutory,Union Dues,Other Deductions
+            2026-12-18,7.00,2.00,64.00,96.00,448.00,192.00,640.00,6.40,64.00,90.00,22.00,400.00,NO,Older 19-col row,30.00,50.00,14.40,0.00
+        """.trimIndent()
+
+        val imported19 = CsvBackupCodec.importFromCsv(legacy19Csv)
+        assertEquals(0, imported19.skippedRows)
+        assertEquals(1, imported19.entries.size)
+        val e19 = imported19.entries.first()
+        assertEquals("2026-12-18", e19.dateIso)
+        assertEquals(7.0, e19.straightHours, 0.01)
+        assertEquals(2.0, e19.overtimeHours, 0.01)
+        assertNull(e19.customRegularRate)
+        assertNull(e19.customOvertimeRate)
+        assertEquals("Older 19-col row", e19.notes)
+        assertNull(e19.shiftStartTimeMinutes)
+        assertNull(e19.shiftEndTimeMinutes)
+        assertEquals("", e19.location)
+    }
 }
